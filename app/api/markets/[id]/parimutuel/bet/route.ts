@@ -1,7 +1,7 @@
 import { placeParimutuelBet } from "@/lib/markets/application/usecases/placeParimutuelBet";
 import { createAuthedSupabaseClient } from "@/lib/markets/infrastructure/supabaseAuthedClient";
 import { SupabaseParimutuelRepo } from "@/lib/markets/infrastructure/supabaseRepos";
-import { httpErrorResponse, requireBearerToken } from "@/lib/markets/presentation/http";
+import { httpErrorResponse, requireBearerToken } from "@/lib/http";
 
 export async function POST(
   req: Request,

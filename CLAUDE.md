@@ -15,6 +15,7 @@ bun run build            # next build
 bun start                # production server
 bun lint                 # eslint (eslint-config-next)
 bun format               # prettier --write .
+bun test:unit            # bun test over lib/ (unit tests live next to the code as *.test.ts)
 bun test:e2e             # playwright (boots `bun dev` automatically)
 bun test:e2e:ui          # playwright UI mode
 bunx playwright test e2e/auth.spec.ts                # run a single spec file
@@ -36,9 +37,9 @@ Three roughly independent product surfaces share the same app:
 2. **Prediction markets** (`/markets`, `/api/markets/*`, `/api/orders/*`) — play-money order-book and parimutuel markets. All matching/settlement logic lives in Postgres RPCs (`*_v1`), not JS.
 3. **Crime prediction engine** (`/predictions`, `/api/predictions/*`) — pluggable model registry; runs persisted to `prediction_runs` + `predictions` tables; trained model state in `prediction_model_snapshots`.
 
-`lib/markets/` and `lib/predictions/` both follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + `AppError` hierarchy) → `infrastructure/` (Supabase repos, matching engine, model implementations) → `presentation/` (HTTP helpers used by route handlers). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
+`lib/markets/` and `lib/predictions/` both follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + module errors) → `infrastructure/` (Supabase repos, matching engine, model implementations). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
 
-API route handlers all follow the same wiring: read bearer token → build a per-request authed Supabase client (`createAuthedSupabaseClient(token)`) → construct repos → invoke use case → return JSON. Errors are thrown as `AppError` subclasses and mapped by `httpErrorResponse()`.
+API route handlers all follow the same wiring: read bearer token → build a per-request authed Supabase client (`createAuthedSupabaseClient(token)`) → construct repos → invoke use case → return JSON. Every module's errors extend the single `AppError` in `lib/errors.ts`; route handlers map them with `httpErrorResponse()` and guard requests with `requireBearerToken` / `requireSupabaseUser` / `requireCronSecret` / `assertAdmin`, all from `lib/http.ts`.
 
 ### Supabase client rules (easy to get wrong)
 - Browser: one singleton via `getSupabaseClient()` (persists session).

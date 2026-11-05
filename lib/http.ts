@@ -1,17 +1,21 @@
 import { timingSafeEqual } from "node:crypto";
-import { AppError } from "../application/errors";
+import { AppError } from "@/lib/errors";
 import { getServiceRoleServerClient } from "@/lib/supabase";
+
+const STATUS_BY_CODE: Record<string, number> = {
+  UNAUTHORIZED: 401,
+  NOT_FOUND: 404,
+  VALIDATION: 400,
+  INVALID_MARKET_TYPE: 400,
+  MARKET_CLOSED: 409,
+  INSUFFICIENT_FUNDS: 409,
+  BONUS_COOLDOWN: 409,
+  MARKET_ALREADY_RESOLVED: 409,
+};
 
 export function httpErrorResponse(e: unknown): Response {
   if (e instanceof AppError) {
-    const status =
-      e.code === "UNAUTHORIZED"
-        ? 401
-        : e.code === "NOT_FOUND"
-          ? 404
-          : e.code === "VALIDATION"
-            ? 400
-            : 500;
+    const status = STATUS_BY_CODE[e.code] ?? 500;
     return Response.json({ error: e.code, message: e.message }, { status });
   }
   const msg = e instanceof Error ? e.message : "Unknown error";
@@ -46,4 +50,14 @@ export async function requireSupabaseUser(
   const { data } = await getServiceRoleServerClient().auth.getUser(token);
   if (!data.user) throw new AppError("UNAUTHORIZED", "Invalid token");
   return { userId: data.user.id, email: data.user.email ?? null };
+}
+
+export function assertAdmin(email: string | null | undefined): void {
+  const allowList = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (!email || !allowList.includes(email.toLowerCase())) {
+    throw new AppError("UNAUTHORIZED", "Admin access required");
+  }
 }

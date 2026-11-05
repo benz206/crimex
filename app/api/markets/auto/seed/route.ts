@@ -1,6 +1,5 @@
 import { getServiceRoleServerClient } from "@/lib/supabase";
-import { requireCronSecret } from "@/lib/predictions/presentation/http";
-import { httpErrorResponse } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 import { buildMarketTitle, buildMarketDescription } from "@/lib/markets/auto/marketSeed";
 
 const DEFAULT_MAX = 20;

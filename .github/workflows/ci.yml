@@ -35,5 +35,8 @@ jobs:
       - name: Type check
         run: bunx tsc --noEmit
 
+      - name: Unit tests
+        run: bun run test:unit
+
       - name: Build
         run: bun run build

@@ -4,7 +4,7 @@ import { getConsolidatedStats } from "@/lib/predictions/application/usecases/get
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
 import { getModel, listModels } from "@/lib/predictions/infrastructure/models/registry";
-import { httpErrorResponse, requireSupabaseUser } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireSupabaseUser } from "@/lib/http";
 import { getAnonServerClient, getServiceRoleServerClient } from "@/lib/supabase";
 import { ValidationError } from "@/lib/predictions/application/errors";
 import type { RunStatus } from "@/lib/predictions/domain/types";

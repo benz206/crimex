@@ -2,7 +2,7 @@ import { GET as ingestGET } from "@/app/api/incidents/ingest/route";
 import { GET as generateSeedsGET } from "@/app/api/markets/auto/generate-seeds/route";
 import { GET as seedGET } from "@/app/api/markets/auto/seed/route";
 import { GET as resolveAdminGET } from "@/app/api/markets/auto/resolve-admin/route";
-import { httpErrorResponse, requireCronSecret } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 
 type StepResult = { status: number; body: unknown };
 

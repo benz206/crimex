@@ -2,7 +2,7 @@ import { fundWallet } from "@/lib/markets/application/usecases/fundWallet";
 import { getWallet } from "@/lib/markets/application/usecases/getWallet";
 import { createAuthedSupabaseClient } from "@/lib/markets/infrastructure/supabaseAuthedClient";
 import { SupabaseWalletRepo } from "@/lib/markets/infrastructure/supabaseRepos";
-import { httpErrorResponse, requireBearerToken } from "@/lib/markets/presentation/http";
+import { httpErrorResponse, requireBearerToken } from "@/lib/http";
 
 export async function GET(req: Request) {
   try {

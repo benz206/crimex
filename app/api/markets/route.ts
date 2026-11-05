@@ -2,7 +2,7 @@ import { createMarket } from "@/lib/markets/application/usecases/createMarket";
 import { listMarkets } from "@/lib/markets/application/usecases/listMarkets";
 import { createAuthedSupabaseClient } from "@/lib/markets/infrastructure/supabaseAuthedClient";
 import { SupabaseMarketRepo } from "@/lib/markets/infrastructure/supabaseRepos";
-import { httpErrorResponse, requireBearerToken } from "@/lib/markets/presentation/http";
+import { httpErrorResponse, requireBearerToken } from "@/lib/http";
 import { getAnonServerClient } from "@/lib/supabase";
 
 export async function GET() {

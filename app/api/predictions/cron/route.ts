@@ -3,7 +3,7 @@ import { checkAndConsolidate } from "@/lib/predictions/application/usecases/chec
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
 import { getModel, listModelIds } from "@/lib/predictions/infrastructure/models/registry";
-import { httpErrorResponse, requireCronSecret } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 import { getServiceRoleServerClient } from "@/lib/supabase";
 
 const DEFAULT_HORIZONS = [4, 8, 12, 24];

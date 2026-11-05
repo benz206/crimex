@@ -1,5 +1,5 @@
 import { getServiceRoleServerClient } from "@/lib/supabase";
-import { requireCronSecret, httpErrorResponse } from "@/lib/predictions/presentation/http";
+import { requireCronSecret, httpErrorResponse } from "@/lib/http";
 
 const DEFAULT_MAX = 20;
 

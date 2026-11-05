@@ -52,6 +52,8 @@ components/                   # Shared React components (all "use client")
 └── SearchPopupContent.tsx    # MapLibre popup for search results
 
 lib/                          # Shared utilities and business logic
+├── errors.ts                 # Base AppError hierarchy shared by every module
+├── http.ts                   # httpErrorResponse + request guards (bearer, user, cron secret, admin)
 ├── supabase.ts               # SINGLETON browser + server Supabase clients
 ├── useAccessToken.ts         # React hook — Supabase session access token
 ├── incidents.ts              # Fetches incidents (Supabase or ArcGIS fallback)
@@ -66,32 +68,28 @@ lib/                          # Shared utilities and business logic
 │   │   ├── types.ts           # Market, Order, Trade, Position, Wallet, etc.
 │   │   └── primitives.ts      # Branded types (Cents, etc.)
 │   ├── application/
-│   │   ├── errors.ts          # AppError hierarchy (NotFound, Unauthorized, etc.)
+│   │   ├── errors.ts          # Market errors; re-exports the base errors from lib/errors.ts
 │   │   ├── ports.ts           # Repository interfaces (MarketRepo, TradingRepo, WalletRepo, etc.)
 │   │   └── usecases/          # One file per use case (createMarket, placeOrder, etc.)
 │   ├── infrastructure/
 │   │   ├── supabaseRepos.ts   # Supabase implementations of all ports
 │   │   ├── supabaseAuthedClient.ts  # Creates per-request authed Supabase client
 │   │   └── matchingEngine.ts  # Order book matching logic
-│   ├── auto/
-│   │   └── marketSeed.ts      # Auto-generates markets from ArcGIS data
-│   └── presentation/
-│       └── http.ts            # httpErrorResponse, requireBearerToken helpers
+│   └── auto/
+│       └── marketSeed.ts      # Auto-generates markets from ArcGIS data
 └── predictions/              # CLEAN/HEXAGONAL ARCHITECTURE for crime prediction engine
     ├── domain/
     │   └── types.ts           # PredictionRun, Prediction, ModelMeta, RunStatus, IncidentAggregate, etc.
     ├── application/
-    │   ├── errors.ts          # AppError hierarchy (mirrored from markets)
+    │   ├── errors.ts          # Re-exports the base errors from lib/errors.ts
     │   ├── ports.ts           # PredictionModelPort, IncidentDataPort, PredictionRepo interfaces
     │   └── usecases/          # runPrediction, evaluatePrediction, listRuns, getRunDetail
-    ├── infrastructure/
-    │   ├── supabaseRepos.ts   # SupabasePredictionRepo — CRUD for runs + predictions
-    │   ├── incidentData.ts    # ArcGISIncidentData — wraps arcgis.ts for historical/actual queries
-    │   └── models/
-    │       ├── registry.ts    # Model registry (getModel, listModels)
-    │       └── baseline.ts    # BaselineModel — exponential-decay weighted historical average
-    └── presentation/
-        └── http.ts            # httpErrorResponse, requireBearerToken, requireCronSecret
+    └── infrastructure/
+        ├── supabaseRepos.ts   # SupabasePredictionRepo — CRUD for runs + predictions
+        ├── incidentData.ts    # ArcGISIncidentData — wraps arcgis.ts for historical/actual queries
+        └── models/
+            ├── registry.ts    # Model registry (getModel, listModels)
+            └── baseline.ts    # BaselineModel — exponential-decay weighted historical average
 
 supabase/migrations/          # Postgres schema + RPC functions
 ```
@@ -108,7 +106,7 @@ Both `lib/markets/` and `lib/predictions/` follow hexagonal architecture:
 - **Domain** (`domain/`): Pure types, no dependencies
 - **Application** (`application/`): Use cases depend only on port interfaces, not infrastructure
 - **Infrastructure** (`infrastructure/`): Supabase implementations of ports
-- **Presentation** (`presentation/`): HTTP helpers for API routes
+- HTTP helpers for API routes are shared by both modules in `lib/http.ts`
 
 The predictions domain adds a **pluggable model system** via `PredictionModelPort` — any algorithm implements `predict()` and registers in `models/registry.ts`.
 

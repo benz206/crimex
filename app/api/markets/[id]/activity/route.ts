@@ -1,4 +1,4 @@
-import { httpErrorResponse } from "@/lib/markets/presentation/http";
+import { httpErrorResponse } from "@/lib/http";
 import { getAnonServerClient } from "@/lib/supabase";
 
 export async function GET(

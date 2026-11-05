@@ -1,6 +1,6 @@
 import { getRunDetail } from "@/lib/predictions/application/usecases/getRunDetail";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
-import { httpErrorResponse } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse } from "@/lib/http";
 import { getAnonServerClient } from "@/lib/supabase";
 
 export async function GET(

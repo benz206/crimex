@@ -1,7 +1,6 @@
 import { fetchIncidentsGeoJSON } from "@/lib/arcgis";
 import { getServiceRoleServerClient } from "@/lib/supabase";
-import { requireCronSecret } from "@/lib/predictions/presentation/http";
-import { httpErrorResponse } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 
 const DEFAULT_LOOKBACK_DAYS = 7;
 

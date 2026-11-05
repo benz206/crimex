@@ -1,6 +1,6 @@
 import { GET as predictionsCronGET } from "@/app/api/predictions/cron/route";
 import { GET as predictionsEvaluateGET } from "@/app/api/predictions/evaluate/route";
-import { httpErrorResponse, requireCronSecret } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 
 type StepResult = { status: number; body: unknown };
 

@@ -1,5 +1,4 @@
-import { requireSupabaseUser, httpErrorResponse } from "@/lib/predictions/presentation/http";
-import { AppError } from "@/lib/predictions/application/errors";
+import { assertAdmin, requireSupabaseUser, httpErrorResponse } from "@/lib/http";
 import { getServiceRoleServerClient } from "@/lib/supabase";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { resetPredictions } from "@/lib/predictions/application/usecases/resetPredictions";
@@ -7,10 +6,7 @@ import { resetPredictions } from "@/lib/predictions/application/usecases/resetPr
 export async function POST(req: Request) {
   try {
     const { email } = await requireSupabaseUser(req);
-    const allowList = (process.env.ADMIN_EMAILS ?? "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    if (!email || !allowList.includes(email.toLowerCase())) {
-      throw new AppError("UNAUTHORIZED", "Admin access required");
-    }
+    assertAdmin(email);
 
     const body = (await req.json()) as Record<string, unknown>;
     if (body.confirm !== true) {
