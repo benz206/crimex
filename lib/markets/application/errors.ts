@@ -2,6 +2,12 @@ import { AppError } from "@/lib/errors";
 
 export { AppError, UnauthorizedError, NotFoundError, ValidationError } from "@/lib/errors";
 
+export class ForbiddenError extends AppError {
+  constructor(message = "Forbidden") {
+    super("FORBIDDEN", message);
+  }
+}
+
 export class MarketClosedError extends AppError {
   constructor(message = "Market is not open") {
     super("MARKET_CLOSED", message);

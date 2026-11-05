@@ -13,7 +13,9 @@ import type {
 } from "../application/ports";
 import type { Outcome, MarketType } from "../domain/types";
 import {
+  AppError,
   BonusCooldownError,
+  ForbiddenError,
   InsufficientFundsError,
   InvalidMarketTypeError,
   MarketAlreadyResolvedError,
@@ -21,6 +23,18 @@ import {
   NotFoundError,
   UnauthorizedError,
 } from "../application/errors";
+
+const RPC_PASSTHROUGH_CODES = [
+  "daily_fund_cap_exceeded",
+  "amount_exceeds_per_call_cap",
+  "invalid_amount",
+  "invalid_price",
+  "invalid_qty",
+  "invalid_outcome",
+  "invalid_side",
+  "invalid_title",
+  "order_not_found",
+];
 
 function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -39,6 +53,9 @@ function mapRpcError(e: unknown): Error {
   if (msg.includes("market_not_found")) return new NotFoundError("market not found");
   if (msg.includes("invalid_market_type")) return new InvalidMarketTypeError();
   if (msg.includes("insufficient_funds")) return new InsufficientFundsError();
+  if (msg.includes("forbidden")) return new ForbiddenError();
+  const passthrough = RPC_PASSTHROUGH_CODES.find((code) => msg.includes(code));
+  if (passthrough) return new AppError(passthrough.toUpperCase(), passthrough);
   return e instanceof Error ? e : new Error(msg);
 }
 

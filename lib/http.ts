@@ -1,12 +1,23 @@
 import { timingSafeEqual } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { getServiceRoleServerClient } from "@/lib/supabase";
+import { userMessage } from "@/lib/userMessages";
 
 const STATUS_BY_CODE: Record<string, number> = {
   UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
   NOT_FOUND: 404,
+  ORDER_NOT_FOUND: 404,
   VALIDATION: 400,
   INVALID_MARKET_TYPE: 400,
+  INVALID_AMOUNT: 400,
+  INVALID_PRICE: 400,
+  INVALID_QTY: 400,
+  INVALID_OUTCOME: 400,
+  INVALID_SIDE: 400,
+  INVALID_TITLE: 400,
+  AMOUNT_EXCEEDS_PER_CALL_CAP: 400,
+  DAILY_FUND_CAP_EXCEEDED: 409,
   MARKET_CLOSED: 409,
   INSUFFICIENT_FUNDS: 409,
   BONUS_COOLDOWN: 409,
@@ -16,10 +27,10 @@ const STATUS_BY_CODE: Record<string, number> = {
 export function httpErrorResponse(e: unknown): Response {
   if (e instanceof AppError) {
     const status = STATUS_BY_CODE[e.code] ?? 500;
-    return Response.json({ error: e.code, message: e.message }, { status });
+    return Response.json({ error: e.code, message: userMessage(e.code) }, { status });
   }
-  const msg = e instanceof Error ? e.message : "Unknown error";
-  return Response.json({ error: "INTERNAL", message: msg }, { status: 500 });
+  console.error(e);
+  return Response.json({ error: "INTERNAL", message: userMessage("INTERNAL") }, { status: 500 });
 }
 
 export function requireBearerToken(req: Request): string {
