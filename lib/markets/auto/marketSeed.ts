@@ -1,15 +1,3 @@
-export type MarketSeed = {
-  title: string;
-  description: string;
-  category: string;
-  openTimeMs: number;
-  closeTimeMs: number;
-  threshold: number;
-  baseline: number;
-  city?: string;
-  incidentType?: string;
-};
-
 export function buildMarketTitle(input: {
   threshold: number;
   city?: string;

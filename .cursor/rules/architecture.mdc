@@ -46,7 +46,6 @@ components/                   # Shared React components (all "use client")
 ├── Sidebar.tsx               # Incident list with sort/pagination, memoized items
 ├── Filters.tsx               # Map filter controls + geocode search
 ├── HeatmapSettingsPanel.tsx  # Heatmap config modal
-├── AuthButton.tsx            # Sign in/profile button
 ├── CustomSelect.tsx          # Styled dropdown
 ├── HomeOverlayNav.tsx        # Top nav on map page
 ├── IncidentPopupContent.tsx  # MapLibre popup for incidents
