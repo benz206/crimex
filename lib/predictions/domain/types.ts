@@ -104,6 +104,7 @@ export type PredictInput = {
   windowEndMs: number;
   historicalData: IncidentAggregate[];
   rawIncidents?: ActualIncident[];
+  state: ModelState | null;
 };
 
 export type PredictOutput = {
@@ -116,13 +117,6 @@ export type PredictOutput = {
   lng: number | null;
 };
 
-export type TrainInput = {
-  horizonHours: number;
-  windowStartMs: number;
-  windowEndMs: number;
-  historicalData: IncidentAggregate[];
-};
-
 export type ModelState = Record<string, unknown>;
 
 export type ModelStateSnapshot = {
@@ -132,26 +126,4 @@ export type ModelStateSnapshot = {
   updatedAtMs: number;
   source: string | null;
   runId: string | null;
-};
-
-export type IncidentTypeBias = {
-  incidentType: string;
-  avgBias: number;
-  avgScore: number;
-  sampleCount: number;
-};
-
-export type ModelCalibrationData = {
-  modelId: string;
-  runCount: number;
-  avgScore: number | null;
-  avgMAE: number | null;
-  avgBias: number | null;
-  recentTrend: "improving" | "stable" | "degrading" | null;
-  byIncidentType: IncidentTypeBias[];
-};
-
-export type CalibrationInput = {
-  calibration: ModelCalibrationData;
-  historicalData: IncidentAggregate[];
 };

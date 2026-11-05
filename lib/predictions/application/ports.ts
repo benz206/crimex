@@ -11,10 +11,6 @@ import type {
   ActualQuery,
   PredictInput,
   PredictOutput,
-  TrainInput,
-  CalibrationInput,
-  ModelCalibrationData,
-  ModelState,
   ModelStateSnapshot,
 } from "../domain/types";
 
@@ -39,20 +35,11 @@ export type ModelVersionInfo = {
   createdAt: string;
 };
 
-export type VersionedModelStateSnapshot = {
-  state: ModelState;
-  versionId: string | null;
-  versionLabel: string | null;
-};
-
 export interface PredictionModelPort {
   id: string;
   trainable: boolean;
+  usesSnapshot: boolean;
   predict(input: PredictInput): Promise<PredictOutput[]>;
-  train?(input: TrainInput): Promise<void>;
-  calibrate?(input: CalibrationInput): void;
-  getState?(): ModelState;
-  setState?(state: ModelState): void;
 }
 
 export interface IncidentDataPort {
@@ -110,21 +97,11 @@ export interface PredictionRepo {
   getIncidentTypeStats(): Promise<IncidentTypeStats[]>;
   getCalibration(bins?: number): Promise<CalibrationBin[]>;
   getDailyPerformance(): Promise<DailyPerformance[]>;
-  getModelCalibrationData(modelId: string, limit?: number): Promise<ModelCalibrationData>;
   getCachedActuals(runId: string): Promise<ActualIncident[]>;
   cacheActuals(runId: string, incidents: ActualIncident[]): Promise<void>;
   clearCachedActuals(runId: string): Promise<void>;
   getModelStateSnapshot(modelId: string, horizonHours: number): Promise<ModelStateSnapshot | null>;
-  saveModelStateSnapshot(input: {
-    modelId: string;
-    horizonHours: number;
-    state: ModelState;
-    source: string | null;
-    runId: string | null;
-  }): Promise<ModelStateSnapshot>;
   listModelSnapshotsMeta(): Promise<Array<{ modelId: string; horizonHours: number; updatedAtMs: number }>>;
-  tryAcquireModelLock(modelId: string, horizonHours: number): Promise<boolean>;
-  releaseModelLock(modelId: string, horizonHours: number): Promise<void>;
   resetAll(): Promise<{
     deletedRuns: number;
     deletedPredictions: number;

@@ -1,10 +1,10 @@
 import type { PredictionModelPort } from "../../application/ports";
-import { RemoteTrainedModel } from "./remote";
+import { TrainedModel } from "./trained";
 
 type ModelFactory = () => PredictionModelPort;
 
 const factories: [string, ModelFactory][] = [
-  ["trained-v1", () => new RemoteTrainedModel()],
+  ["trained-v1", () => new TrainedModel()],
 ];
 
 const factoryMap = new Map<string, ModelFactory>(factories);

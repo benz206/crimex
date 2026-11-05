@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchJsonFromR2 } from "@/lib/r2";
 import type { CreateRunInput, PredictionRepo, RunPredictionStats, IncidentTypeStats, CalibrationBin, DailyPerformance } from "../application/ports";
-import type { RunStatus, TriggerType, NewPrediction, ActualUpdate, ActualIncident, RunFilters, ModelCalibrationData, ModelStateSnapshot } from "../domain/types";
+import type { RunStatus, TriggerType, NewPrediction, ActualUpdate, ActualIncident, RunFilters, ModelStateSnapshot } from "../domain/types";
 
 type PredictionRunRow = {
   id: string;
@@ -55,13 +56,6 @@ type TypeStatsRow = {
   avg_score: number | null;
   mae: number | null;
   hit_rate: number | null;
-};
-
-type CalibrationTypeRow = {
-  incident_type: string;
-  avg_bias: number;
-  avg_score: number;
-  sample_count: number;
 };
 
 type ActualCacheRow = {
@@ -305,94 +299,6 @@ export class SupabasePredictionRepo implements PredictionRepo {
     );
   }
 
-  async getModelCalibrationData(modelId: string, limit = 20): Promise<ModelCalibrationData> {
-    const { data, error } = await this.sb.rpc("get_model_calibration_v1", {
-      p_model_id: modelId,
-      p_limit: limit,
-    });
-    if (error) {
-      return this.fallbackCalibration(modelId, limit);
-    }
-    const d = typeof data === "string" ? JSON.parse(data) : data;
-    return {
-      modelId: d.model_id ?? modelId,
-      runCount: d.run_count ?? 0,
-      avgScore: d.avg_score ?? null,
-      avgMAE: d.avg_mae ?? null,
-      avgBias: d.avg_bias ?? null,
-      recentTrend: d.recent_trend ?? null,
-      byIncidentType: (d.by_incident_type ?? []).map((t: CalibrationTypeRow) => ({
-        incidentType: t.incident_type,
-        avgBias: t.avg_bias ?? 0,
-        avgScore: t.avg_score ?? 0,
-        sampleCount: t.sample_count ?? 0,
-      })),
-    };
-  }
-
-  private async fallbackCalibration(modelId: string, limit: number): Promise<ModelCalibrationData> {
-    const runs = await this.listRuns({ status: "completed", modelId });
-    const recentRuns = runs.slice(0, limit);
-    if (recentRuns.length === 0) {
-      return { modelId, runCount: 0, avgScore: null, avgMAE: null, avgBias: null, recentTrend: null, byIncidentType: [] };
-    }
-    const predsByRun = new Map(
-      await Promise.all(recentRuns.map(async (run) => [run.id, await this.getPredictions(run.id)] as const))
-    );
-    const allPreds: Array<{ predicted_count: number; actual_count: number | null; score: number | null; incident_type: string }> = [];
-    for (const run of recentRuns) {
-      for (const p of predsByRun.get(run.id) ?? []) {
-        allPreds.push({ predicted_count: p.predictedCount, actual_count: p.actualCount, score: p.score, incident_type: p.incidentType });
-      }
-    }
-    const evaluated = allPreds.filter((p) => p.actual_count != null);
-    const scored = evaluated.filter((p) => p.score != null);
-    const avgScore = scored.length > 0 ? scored.reduce((s, p) => s + p.score!, 0) / scored.length : null;
-    const avgMAE = evaluated.length > 0 ? evaluated.reduce((s, p) => s + Math.abs(p.predicted_count - p.actual_count!), 0) / evaluated.length : null;
-    const avgBias = evaluated.length > 0 ? evaluated.reduce((s, p) => s + (p.predicted_count - p.actual_count!), 0) / evaluated.length : null;
-
-    const byType = new Map<string, { biases: number[]; scores: number[] }>();
-    for (const p of evaluated) {
-      let t = byType.get(p.incident_type);
-      if (!t) { t = { biases: [], scores: [] }; byType.set(p.incident_type, t); }
-      t.biases.push(p.predicted_count - p.actual_count!);
-      if (p.score != null) t.scores.push(p.score);
-    }
-    const byIncidentType = Array.from(byType.entries())
-      .filter(([, t]) => t.biases.length >= 2)
-      .map(([incidentType, t]) => ({
-        incidentType,
-        avgBias: t.biases.reduce((a, b) => a + b, 0) / t.biases.length,
-        avgScore: t.scores.length > 0 ? t.scores.reduce((a, b) => a + b, 0) / t.scores.length : 0,
-        sampleCount: t.biases.length,
-      }));
-
-    const half = Math.max(1, Math.floor(recentRuns.length / 2));
-    const recentHalfIds = new Set(recentRuns.slice(0, half).map((r) => r.id));
-    const olderHalfIds = new Set(recentRuns.slice(half).map((r) => r.id));
-    const recentScores: number[] = [];
-    const olderScores: number[] = [];
-    for (const run of recentRuns) {
-      const preds = predsByRun.get(run.id) ?? [];
-      const s = preds.filter((p) => p.score != null).map((p) => p.score!);
-      const avg = s.length > 0 ? s.reduce((a, b) => a + b, 0) / s.length : null;
-      if (avg != null) {
-        if (recentHalfIds.has(run.id)) recentScores.push(avg);
-        else if (olderHalfIds.has(run.id)) olderScores.push(avg);
-      }
-    }
-    let recentTrend: ModelCalibrationData["recentTrend"] = null;
-    if (recentScores.length > 0 && olderScores.length > 0) {
-      const recentAvg = recentScores.reduce((a, b) => a + b, 0) / recentScores.length;
-      const olderAvg = olderScores.reduce((a, b) => a + b, 0) / olderScores.length;
-      if (recentAvg > olderAvg + 0.03) recentTrend = "improving";
-      else if (recentAvg < olderAvg - 0.03) recentTrend = "degrading";
-      else recentTrend = "stable";
-    }
-
-    return { modelId, runCount: recentRuns.length, avgScore, avgMAE, avgBias, recentTrend, byIncidentType };
-  }
-
   private aggregateRunStats(
     rows: Array<{ run_id: string; predicted_count: number; actual_count: number | null; score: number | null }>,
   ): RunPredictionStats[] {
@@ -562,6 +468,26 @@ export class SupabasePredictionRepo implements PredictionRepo {
   }
 
   async getModelStateSnapshot(modelId: string, horizonHours: number): Promise<ModelStateSnapshot | null> {
+    const { data: version, error: versionError } = await this.sb
+      .from("prediction_model_versions")
+      .select("r2_bucket, r2_object_key, created_at")
+      .eq("model_id", modelId)
+      .eq("horizon_hours", horizonHours)
+      .eq("is_current", true)
+      .maybeSingle();
+    if (versionError) throw versionError;
+    const bucket = version?.r2_bucket ?? process.env.R2_BUCKET;
+    if (version?.r2_object_key && bucket) {
+      return {
+        modelId,
+        horizonHours,
+        state: { snapshot: await fetchJsonFromR2(bucket, version.r2_object_key) },
+        source: "r2",
+        runId: null,
+        updatedAtMs: Date.parse(version.created_at),
+      };
+    }
+
     const { data, error } = await this.sb
       .from("prediction_model_snapshots")
       .select("*")
@@ -570,36 +496,6 @@ export class SupabasePredictionRepo implements PredictionRepo {
       .maybeSingle();
     if (error) throw error;
     if (!data) return null;
-    return {
-      modelId: data.model_id,
-      horizonHours: data.horizon_hours,
-      state: data.state ?? {},
-      source: data.source ?? null,
-      runId: data.run_id ?? null,
-      updatedAtMs: Date.parse(data.updated_at),
-    };
-  }
-
-  async saveModelStateSnapshot(input: {
-    modelId: string;
-    horizonHours: number;
-    state: Record<string, unknown>;
-    source: string | null;
-    runId: string | null;
-  }): Promise<ModelStateSnapshot> {
-    const { data, error } = await this.sb
-      .from("prediction_model_snapshots")
-      .upsert({
-        model_id: input.modelId,
-        horizon_hours: input.horizonHours,
-        state: input.state,
-        source: input.source,
-        run_id: input.runId,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: "model_id,horizon_hours" })
-      .select("*")
-      .single();
-    if (error) throw error;
     return {
       modelId: data.model_id,
       horizonHours: data.horizon_hours,
@@ -620,19 +516,6 @@ export class SupabasePredictionRepo implements PredictionRepo {
       horizonHours: r.horizon_hours as number,
       updatedAtMs: Date.parse(r.updated_at as string),
     }));
-  }
-
-  async tryAcquireModelLock(modelId: string, horizonHours: number): Promise<boolean> {
-    const key = this.modelLockKey(modelId, horizonHours);
-    const { data, error } = await this.sb.rpc("try_lock_model_state", { p_key: key });
-    if (error) throw error;
-    return data === true;
-  }
-
-  async releaseModelLock(modelId: string, horizonHours: number): Promise<void> {
-    const key = this.modelLockKey(modelId, horizonHours);
-    const { error } = await this.sb.rpc("unlock_model_state", { p_key: key });
-    if (error) throw error;
   }
 
   async resetAll(): Promise<{
@@ -674,16 +557,6 @@ export class SupabasePredictionRepo implements PredictionRepo {
     if (actualCacheErr) throw new Error(`Failed to delete prediction_actual_cache: ${actualCacheErr.message}`);
 
     return { deletedRuns, deletedPredictions, deletedCheckJobs, deletedActualCache };
-  }
-
-  private modelLockKey(modelId: string, horizonHours: number): number {
-    const raw = `${modelId}:${horizonHours}`;
-    let h = 2166136261;
-    for (let i = 0; i < raw.length; i++) {
-      h ^= raw.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return h | 0;
   }
 
   private mapRun(r: PredictionRunRow) {

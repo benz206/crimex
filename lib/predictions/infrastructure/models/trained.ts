@@ -1,8 +1,6 @@
 import type {
   PredictInput,
   PredictOutput,
-  TrainInput,
-  CalibrationInput,
   ModelState,
 } from "../../domain/types";
 import type { PredictionModelPort } from "../../application/ports";
@@ -25,9 +23,12 @@ type TrainedSnapshot = {
   horizons: number[];
 };
 
-type TrainedModelState = {
-  snapshot: TrainedSnapshot | null;
-};
+function readSnapshot(state: ModelState | null): TrainedSnapshot | null {
+  const raw = state?.["snapshot"];
+  if (typeof raw !== "object" || raw === null) return null;
+  if ((raw as Record<string, unknown>)["format"] !== "lightgbm-treedump-v1") return null;
+  return raw as TrainedSnapshot;
+}
 
 // ── LightGBM tree-walking ─────────────────────────────────────────────────────
 
@@ -228,43 +229,10 @@ let _noSnapshotWarned = false;
 export class TrainedModel implements PredictionModelPort {
   readonly id = "trained-v1";
   readonly trainable = false;
-
-  private state: TrainedModelState = { snapshot: null };
-
-  getState(): ModelState {
-    return { snapshot: this.state.snapshot } as ModelState;
-  }
-
-  setState(state: ModelState): void {
-    const raw = state["snapshot"];
-    if (raw === null || raw === undefined) {
-      this.state = { snapshot: null };
-      return;
-    }
-    if (typeof raw !== "object") {
-      this.state = { snapshot: null };
-      return;
-    }
-    const s = raw as Record<string, unknown>;
-    if (s["format"] !== "lightgbm-treedump-v1") {
-      this.state = { snapshot: null };
-      return;
-    }
-    this.state = { snapshot: raw as TrainedSnapshot };
-  }
-
-   
-  async train(_input: TrainInput): Promise<void> {
-    // NO-OP: training happens offline in the Kaggle notebook.
-  }
-
-   
-  calibrate(_input: CalibrationInput): void {
-    // NO-OP: calibration happens offline.
-  }
+  readonly usesSnapshot = true;
 
   async predict(input: PredictInput): Promise<PredictOutput[]> {
-    const { snapshot } = this.state;
+    const snapshot = readSnapshot(input.state);
 
     if (snapshot === null) {
       if (!_noSnapshotWarned) {
@@ -303,11 +271,11 @@ export class TrainedModel implements PredictionModelPort {
       );
 
       const rawScore =
-        evaluateForest(snapshot.trees, features) + snapshot.init_score;
+        evaluateForest(snapshot.trees, features) + (snapshot.init_score ?? 0);
 
       // Poisson objective: link = exp(raw_score)
-      const predictedCountFloat = Math.exp(rawScore);
-      const predictedCount = Math.max(0, Math.round(predictedCountFloat));
+      const predictedRate = Math.max(0, Math.exp(rawScore));
+      const predictedCount = Math.max(1, Math.round(predictedRate));
 
       // Confidence heuristic mirroring confidenceFromCounts style
       const meanCount =
@@ -315,19 +283,15 @@ export class TrainedModel implements PredictionModelPort {
       const confidence =
         1 / (1 + Math.abs(rawScore - Math.log(meanCount + 1e-6)));
 
-      const lat = average(g.lats);
-      const lng = average(g.lngs);
-
-      if (predictedCount >= 1) {
-        results.push({
-          incidentType,
-          city: city || null,
-          predictedCount,
-          confidence: Math.min(1, Math.max(0, confidence)),
-          lat,
-          lng,
-        });
-      }
+      results.push({
+        incidentType,
+        city: city || null,
+        predictedCount,
+        predictedRate,
+        confidence: Math.min(1, Math.max(0, confidence)),
+        lat: average(g.lats),
+        lng: average(g.lngs),
+      });
     }
 
     return results;

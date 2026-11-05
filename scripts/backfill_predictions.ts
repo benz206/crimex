@@ -8,8 +8,8 @@
 // genuine backtest rather than a replay of known outcomes.
 //
 // Two caveats worth knowing before reading the numbers:
-//   - Predictions come from PREDICT_SERVICE_URL, so results reflect whatever
-//     model that service is currently running.
+//   - Predictions use the model's current snapshot (the same one the cron
+//     loads), so results reflect whatever version is current right now.
 //   - Anchors older than the model's training cutoff are in-sample and will
 //     flatter it. Check the snapshot's trained_at before drawing conclusions.
 //
@@ -25,7 +25,7 @@ import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabas
 import { evaluatePrediction } from "@/lib/predictions/application/usecases/evaluatePrediction";
 import { getModel } from "@/lib/predictions/infrastructure/models/registry";
 import { getServiceRoleServerClient } from "@/lib/supabase";
-import type { ActualIncident, IncidentAggregate } from "@/lib/predictions/domain/types";
+import type { ActualIncident, IncidentAggregate, ModelState } from "@/lib/predictions/domain/types";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -129,7 +129,14 @@ if (anchors.length === 0) {
   process.exit(1);
 }
 
-const repo = DRY ? null : new SupabasePredictionRepo(getServiceRoleServerClient());
+const repo = new SupabasePredictionRepo(getServiceRoleServerClient());
+const stateByHorizon = new Map<number, ModelState | null>();
+for (const horizonHours of HORIZONS) {
+  const snapshot = model.usesSnapshot
+    ? await repo.getModelStateSnapshot(MODEL_ID, horizonHours)
+    : null;
+  stateByHorizon.set(horizonHours, snapshot?.state ?? null);
+}
 const runIds: string[] = [];
 let created = 0;
 let inserted = 0;
@@ -149,6 +156,7 @@ for (const { anchorMs, horizonHours } of anchors) {
     windowEndMs,
     historicalData,
     rawIncidents,
+    state: stateByHorizon.get(horizonHours) ?? null,
   });
   const kept = outputs.filter((o) => (o.predictedRate ?? o.predictedCount) > 0);
   if (kept.length === 0) continue;
@@ -163,7 +171,7 @@ for (const { anchorMs, horizonHours } of anchors) {
     continue;
   }
 
-  const run = await repo!.createRun({
+  const run = await repo.createRun({
     modelId: MODEL_ID,
     horizonHours,
     windowStartMs: anchorMs,
@@ -171,8 +179,8 @@ for (const { anchorMs, horizonHours } of anchors) {
     triggeredBy: "manual",
     createdBy: null,
   });
-  await repo!.updateRunStatus(run.id, "running");
-  await repo!.insertPredictions(
+  await repo.updateRunStatus(run.id, "running");
+  await repo.insertPredictions(
     run.id,
     kept.map((o) => ({
       runId: run.id,
@@ -185,12 +193,12 @@ for (const { anchorMs, horizonHours } of anchors) {
       lng: o.lng,
     })),
   );
-  await repo!.updateRunStatus(run.id, "completed");
+  await repo.updateRunStatus(run.id, "completed");
 
   const actuals: ActualIncident[] = pool.filter(
     (p) => p.dateMs >= anchorMs && p.dateMs <= windowEndMs,
   );
-  await repo!.cacheActuals(run.id, actuals);
+  await repo.cacheActuals(run.id, actuals);
 
   runIds.push(run.id);
   created++;
@@ -210,7 +218,7 @@ console.log(`\ncreated ${created} runs, ${inserted} predictions — evaluating`)
 let evaluated = 0;
 for (const runId of runIds) {
   try {
-    await evaluatePrediction({ predictionRepo: repo!, incidentData }, { runId });
+    await evaluatePrediction({ predictionRepo: repo, incidentData }, { runId });
     evaluated++;
     if (evaluated % 20 === 0) console.log(`  evaluated ${evaluated}/${runIds.length}`);
   } catch (e) {

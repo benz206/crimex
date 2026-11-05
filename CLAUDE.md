@@ -88,6 +88,7 @@ Required:
 - `NEXT_PUBLIC_MAPTILER_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY` (server-side cron / admin RPCs)
 - `CRON_SECRET` (preferred; what Vercel Cron sends). `PREDICTIONS_CRON_SECRET` is still honored for backward compat.
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` — the forecast model runs in-process and loads its current snapshot from Cloudflare R2 (uploaded by the Kaggle notebook, see `notebooks/R2_SETUP.md`). Without them it falls back to the `prediction_model_snapshots` table.
 
 Optional (enables auth + Supabase incidents path):
 - `NEXT_PUBLIC_SUPABASE_URL`
