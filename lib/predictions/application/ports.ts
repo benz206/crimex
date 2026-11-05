@@ -87,6 +87,7 @@ export interface PredictionRepo {
   insertPredictions(runId: string, predictions: NewPrediction[]): Promise<void>;
   updateActuals(runId: string, actuals: ActualUpdate[]): Promise<void>;
   getRun(id: string): Promise<PredictionRun | null>;
+  findCronRun(modelId: string, horizonHours: number, windowStartMs: number): Promise<PredictionRun | null>;
   listRuns(filters?: RunFilters): Promise<PredictionRun[]>;
   getPredictions(runId: string): Promise<Prediction[]>;
   getRunPredictionStats(): Promise<RunPredictionStats[]>;

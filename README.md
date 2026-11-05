@@ -84,17 +84,16 @@ If you keep `.github/workflows/supabase-migrate.yml`, set these repo secrets:
    - **Redirect URLs**: add your site URL plus (optionally) your preview URLs (`https://*-your-team.vercel.app`) for auth on preview deployments.
 
 4. Cron jobs (declared in `vercel.json`):
-   - `/api/cron/daily` — runs daily at 00:15 UTC. Sequences `ingest → generate-seeds → seed → resolve-admin`.
-   - `/api/cron/predictions` — runs daily at 12:00 UTC. Sequences `predictions/cron → predictions/evaluate`.
+   - `/api/cron/hourly` — runs every hour. Sequences `ingest (last 2 days) → predictions/cron`.
+   - `/api/cron/daily` — runs daily at 00:15 UTC. Sequences `ingest (last 30 days) → predictions/evaluate → generate-seeds → seed → resolve-admin`.
 
    Vercel Cron is gated by `CRON_SECRET`. The orchestrator routes verify it and forward the same `Authorization` header to the downstream `/api/*` routes they invoke in-process.
 
 ## Prediction training and cloud cron
 
-- Model state is persisted in Supabase via `prediction_model_snapshots`, keyed by `model_id` and `horizon_hours`.
-- Local and production runs share the same stored model state as long as they point at the same Supabase project.
-- `GET` or `POST` `/api/predictions/cron` will top up cloud-generated runs until the current UTC day has `100` cron runs, then consolidate expired runs.
-- `GET` or `POST` `/api/predictions/evaluate` consolidates expired runs without creating new ones.
+- `trained-v1` runs in-process. Its current snapshot is the `is_current` row of `prediction_model_versions`, stored in Cloudflare R2 by the Kaggle notebook (falls back to `prediction_model_snapshots`). Set the `R2_*` env vars.
+- `GET` or `POST` `/api/predictions/cron` opens the fixed Toronto-time windows that start this hour (4h at 00/04/08/12/16/20, 24h at midnight): one run per model per window, skipping windows that already have a cron run.
+- `GET` or `POST` `/api/predictions/evaluate` scores runs from the last 9 days whose window closed at least 24h ago.
 - Cron auth is `Authorization: Bearer <secret>`. The secret may be either `CRON_SECRET` (preferred, used by Vercel Cron) or the legacy `PREDICTIONS_CRON_SECRET`.
 - Production scheduled jobs require `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET`.
 
@@ -102,7 +101,7 @@ If you keep `.github/workflows/supabase-migrate.yml`, set these repo secrets:
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" \
-  "http://localhost:3000/api/predictions/cron?dailyTarget=100"
+  "http://localhost:3000/api/predictions/cron"
 ```
 
 ```bash
@@ -111,9 +110,9 @@ curl -H "Authorization: Bearer $CRON_SECRET" \
 ```
 
 ```bash
-# Smoke-test the consolidated daily/predictions orchestrators locally
+# Smoke-test the hourly/daily orchestrators locally
+curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/hourly"
 curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/daily"
-curl -H "Authorization: Bearer $CRON_SECRET" "http://localhost:3000/api/cron/predictions"
 ```
 
 ## Daily options pipeline
@@ -122,8 +121,8 @@ Two consolidated cron jobs drive the automated lifecycle on Vercel:
 
 | Job | Schedule | Endpoint | Steps |
 |-----|----------|----------|-------|
-| `daily` | 00:15 UTC (`15 0 * * *`) | `GET /api/cron/daily` | `incidents/ingest` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
-| `predictions` | 12:00 UTC (`0 12 * * *`) | `GET /api/cron/predictions` | `predictions/cron` (top up to `dailyTarget=100`) → `predictions/evaluate` |
+| `hourly` | every hour (`0 * * * *`) | `GET /api/cron/hourly` | `incidents/ingest?lookbackDays=2` → `predictions/cron` |
+| `daily` | 00:15 UTC (`15 0 * * *`) | `GET /api/cron/daily` | `incidents/ingest?lookbackDays=30` → `predictions/evaluate` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
 
 ### `market_seeds` table
 

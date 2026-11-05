@@ -1,76 +1,42 @@
-import { runPrediction } from "@/lib/predictions/application/usecases/runPrediction";
-import { checkAndConsolidate } from "@/lib/predictions/application/usecases/checkAndConsolidate";
+import { fetchForecastHistory, runPrediction } from "@/lib/predictions/application/usecases/runPrediction";
+import { forecastWindowsStartingAt } from "@/lib/predictions/domain/windows";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
-import { getModel, listModelIds } from "@/lib/predictions/infrastructure/models/registry";
+import { listModels } from "@/lib/predictions/infrastructure/models/registry";
 import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 import { getServiceRoleServerClient } from "@/lib/supabase";
-
-const DEFAULT_HORIZONS = [4, 8, 12, 24];
-const DEFAULT_DAILY_TARGET = 100;
-
-function getDayStartMs(nowMs: number): number {
-  const d = new Date(nowMs);
-  d.setUTCHours(0, 0, 0, 0);
-  return d.getTime();
-}
 
 async function handleCron(req: Request) {
   try {
     requireCronSecret(req);
-    const sb = getServiceRoleServerClient();
-    const predictionRepo = new SupabasePredictionRepo(sb);
-    const incidentData = new ArcGISIncidentData();
-    const modelIds = listModelIds();
-    const nowMs = Date.now();
-    const dayStartMs = getDayStartMs(nowMs);
-    const url = new URL(req.url);
-    const dailyTargetRaw = Number(url.searchParams.get("dailyTarget") ?? DEFAULT_DAILY_TARGET);
-    const dailyTarget =
-      Number.isFinite(dailyTargetRaw) && dailyTargetRaw > 0
-        ? Math.min(500, Math.floor(dailyTargetRaw))
-        : DEFAULT_DAILY_TARGET;
-    const todayRuns = await predictionRepo.listRuns({ startMs: dayStartMs, endMs: nowMs });
-    const todayCronRuns = todayRuns.filter((run) => run.triggeredBy === "cron");
-    const results: Awaited<ReturnType<typeof runPrediction>>[] = [];
-    const runsNeeded = Math.max(0, dailyTarget - todayCronRuns.length);
-    const CONCURRENCY = 4;
-    const jobs: Array<() => Promise<void>> = [];
-    for (let i = 0; i < runsNeeded; i++) {
-      const modelId = modelIds[i % modelIds.length] ?? "baseline-v1";
-      const horizonHours = DEFAULT_HORIZONS[i % DEFAULT_HORIZONS.length] ?? 4;
-      const model = getModel(modelId);
-      if (!model) continue;
-      jobs.push(async () => {
-        try {
-          const run = await runPrediction(
-            { predictionRepo, incidentData, model },
-            { horizonHours, triggeredBy: "cron", createdBy: null, excludeRoadsideTests: true },
-          );
-          results.push(run);
-        } catch (err) {
-          console.error("[cron] runPrediction failed", err);
+    const windows = forecastWindowsStartingAt(Date.now());
+    if (windows.length === 0) return Response.json({ opened: [], skipped: [] });
+
+    const predictionRepo = new SupabasePredictionRepo(getServiceRoleServerClient());
+    const rawIncidents = await fetchForecastHistory(new ArcGISIncidentData(), windows[0]!.windowStartMs);
+
+    const opened: string[] = [];
+    const skipped: string[] = [];
+    for (const model of listModels()) {
+      for (const window of windows) {
+        const label = `${model.id}:${window.horizonHours}h`;
+        if (await predictionRepo.findCronRun(model.id, window.horizonHours, window.windowStartMs)) {
+          skipped.push(label);
+          continue;
         }
-      });
-    }
-    const workers = Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
-      while (jobs.length > 0) {
-        const job = jobs.shift();
-        if (job) await job();
+        await runPrediction(
+          { predictionRepo, model },
+          { window, rawIncidents, triggeredBy: "cron", createdBy: null },
+        );
+        opened.push(label);
       }
-    });
-    await Promise.all(workers);
-    const consolidation = await checkAndConsolidate({
-      predictionRepo,
-      incidentData,
-    });
+    }
+
     return Response.json({
-      runs: results,
-      dailyTarget,
-      existingCronRunsToday: todayCronRuns.length,
-      createdToday: results.length,
-      totalCronRunsToday: todayCronRuns.length + results.length,
-      consolidation,
+      windowStartMs: windows[0]!.windowStartMs,
+      historyIncidents: rawIncidents.length,
+      opened,
+      skipped,
     });
   } catch (e) {
     return httpErrorResponse(e);

@@ -168,6 +168,19 @@ export class SupabasePredictionRepo implements PredictionRepo {
     return this.mapRun(data);
   }
 
+  async findCronRun(modelId: string, horizonHours: number, windowStartMs: number) {
+    const { data, error } = await this.sb
+      .from("prediction_runs")
+      .select("*")
+      .eq("model_id", modelId)
+      .eq("horizon_hours", horizonHours)
+      .eq("window_start", new Date(windowStartMs).toISOString())
+      .eq("triggered_by", "cron")
+      .maybeSingle();
+    if (error) throw error;
+    return data ? this.mapRun(data) : null;
+  }
+
   async listRuns(filters?: RunFilters) {
     let q = this.sb
       .from("prediction_runs")

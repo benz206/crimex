@@ -49,16 +49,18 @@ API route handlers all follow the same wiring: read bearer token → build a per
 - Server authed: **must** be per-request via `createAuthedSupabaseClient(token)`, because each user has a different JWT.
 
 ### Cron / scheduled functions
-Cron is run by **Vercel Cron** (`vercel.json`). To fit the Hobby plan's 2-cron limit, individual jobs are consolidated into two daily orchestrator routes that invoke the underlying handlers in-process:
+Cron is run by **Vercel Cron** (`vercel.json`, Pro plan). Individual jobs are consolidated into two orchestrator routes that invoke the underlying handlers in-process:
 
 | Job | Schedule | Endpoint | Sub-steps |
 |-----|----------|----------|-----------|
-| `daily` | `15 0 * * *` | `GET /api/cron/daily` | `incidents/ingest` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
-| `predictions` | `0 12 * * *` | `GET /api/cron/predictions` | `predictions/cron` (top up to `dailyTarget=100`) → `predictions/evaluate` |
+| `hourly` | `0 * * * *` | `GET /api/cron/hourly` | `incidents/ingest?lookbackDays=2` → `predictions/cron` (opens the forecast windows starting this hour) |
+| `daily` | `15 0 * * *` | `GET /api/cron/daily` | `incidents/ingest?lookbackDays=30` (catches late edits/removals) → `predictions/evaluate` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
+
+Forecasts use fixed Toronto-time windows (`lib/predictions/domain/windows.ts`): a 4h window at 00/04/08/12/16/20 and a 24h window at midnight, one run per model per window. History is fetched once per tick and shared by every model. Runs are scored 24h after their window closes so late-published incidents count.
 
 Cron auth uses `Authorization: Bearer <secret>`. The secret may be either `CRON_SECRET` (preferred, what Vercel Cron sends automatically) or the legacy `PREDICTIONS_CRON_SECRET`. Locally, hit any cron endpoint with `curl -H "Authorization: Bearer $CRON_SECRET" ...` (see README for examples).
 
-The orchestrators are thin: verify the cron secret once, then import each downstream route's `GET` handler and call it with a forged `Request` carrying the same `Authorization` header. When adding a new cron step, prefer extending an existing orchestrator over adding a third Vercel cron entry (Hobby cap).
+The orchestrators are thin: verify the cron secret once, then import each downstream route's `GET` handler and call it with a forged `Request` carrying the same `Authorization` header. When adding a new cron step, prefer extending an existing orchestrator over adding a third Vercel cron entry, so each tick stays one function invocation.
 
 ## Conventions
 

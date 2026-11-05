@@ -1,5 +1,6 @@
 import { listRuns } from "@/lib/predictions/application/usecases/listRuns";
-import { runPrediction } from "@/lib/predictions/application/usecases/runPrediction";
+import { fetchForecastHistory, runPrediction } from "@/lib/predictions/application/usecases/runPrediction";
+import { adHocWindow } from "@/lib/predictions/domain/windows";
 import { getConsolidatedStats } from "@/lib/predictions/application/usecases/getConsolidatedStats";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
@@ -108,14 +109,11 @@ export async function POST(req: Request) {
       if (!checkJob) throw new ValidationError("check job not found");
       return Response.json({ checkJob });
     }
+    const window = adHocWindow(Date.now(), horizonHours);
+    const rawIncidents = await fetchForecastHistory(incidentData, window.windowStartMs, excludeRoadsideTests);
     const run = await runPrediction(
-      { predictionRepo, incidentData, model },
-      {
-        horizonHours,
-        triggeredBy: "manual",
-        createdBy: null,
-        excludeRoadsideTests,
-      },
+      { predictionRepo, model },
+      { window, rawIncidents, triggeredBy: "manual", createdBy: null },
     );
     return Response.json({ run }, { status: 201 });
   } catch (e) {

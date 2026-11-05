@@ -1,6 +1,7 @@
 import type { IncidentDataPort, PredictionModelPort, PredictionRepo } from "../ports";
 import { ValidationError } from "../errors";
-import type { TriggerType } from "../../domain/types";
+import type { ActualIncident, ModelState, TriggerType } from "../../domain/types";
+import type { ForecastWindow } from "../../domain/windows";
 
 const PREDICTION_LOG_ENABLED = process.env.PREDICTION_DEBUG === "1";
 
@@ -47,45 +48,45 @@ function makeLogger(runShortId: string) {
   };
 }
 
+const HISTORY_WEEKS = 8;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function fetchForecastHistory(
+  incidentData: IncidentDataPort,
+  windowStartMs: number,
+  excludeRoadsideTests = true,
+): Promise<ActualIncident[]> {
+  return incidentData.fetchActualRaw({
+    windowStartMs: windowStartMs - HISTORY_WEEKS * WEEK_MS,
+    windowEndMs: windowStartMs,
+    excludeRoadsideTests,
+  });
+}
+
 export async function runPrediction(
   deps: {
     predictionRepo: PredictionRepo;
-    incidentData: IncidentDataPort;
     model: PredictionModelPort;
   },
   input: {
-    horizonHours: number;
+    window: ForecastWindow;
+    rawIncidents: ActualIncident[];
     triggeredBy: TriggerType;
     createdBy: string | null;
-    excludeRoadsideTests?: boolean;
-    historicalWeeksBack?: number;
-    punishmentFactor?: number;
   },
 ) {
-  if (input.horizonHours < 1 || input.horizonHours > 24) {
+  const { horizonHours, windowStartMs, windowEndMs } = input.window;
+  if (horizonHours < 1 || horizonHours > 24) {
     throw new ValidationError("horizonHours must be between 1 and 24");
   }
-  if (
-    input.punishmentFactor != null &&
-    (!Number.isFinite(input.punishmentFactor) ||
-      input.punishmentFactor < 0 ||
-      input.punishmentFactor > 1)
-  ) {
-    throw new ValidationError("punishmentFactor must be between 0 and 1");
-  }
 
-  const now = Date.now();
-  const windowStartMs = now;
-  const windowEndMs = now + input.horizonHours * 60 * 60 * 1000;
-
-  // Bootstrap log without runShortId yet
   if (PREDICTION_LOG_ENABLED) console.log(
-    `[runPrediction] starting model=${deps.model.id} horizon=${input.horizonHours}h trigger=${input.triggeredBy}`,
+    `[runPrediction] starting model=${deps.model.id} horizon=${horizonHours}h trigger=${input.triggeredBy}`,
   );
 
   const run = await deps.predictionRepo.createRun({
     modelId: deps.model.id,
-    horizonHours: input.horizonHours,
+    horizonHours,
     windowStartMs,
     windowEndMs,
     triggeredBy: input.triggeredBy,
@@ -99,55 +100,28 @@ export async function runPrediction(
     await deps.predictionRepo.updateRunStatus(run.id, "running");
     log.phase("status → running");
 
-    const weeksBack = input.historicalWeeksBack ?? 8;
-    log.phase("fetching historical data", { weeksBack });
-    const rawIncidents = await deps.incidentData.fetchActualRaw({
-      windowStartMs: windowStartMs - weeksBack * 7 * 24 * 60 * 60 * 1000,
-      windowEndMs: windowStartMs,
-      excludeRoadsideTests: input.excludeRoadsideTests ?? true,
-    });
-    log.info(`raw incidents fetched: ${rawIncidents.length}`);
-
-    let state = null;
+    let state: ModelState | null = null;
     if (deps.model.usesSnapshot) {
       log.phase("loading snapshot");
-      const snapshot = await deps.predictionRepo.getModelStateSnapshot(
-        deps.model.id,
-        input.horizonHours,
-      );
+      const snapshot = await deps.predictionRepo.getModelStateSnapshot(deps.model.id, horizonHours);
       if (snapshot) {
         state = snapshot.state;
         log.info(`snapshot loaded from ${snapshot.source} (updated ${new Date(snapshot.updatedAtMs).toISOString()})`);
       } else {
-        log.warn(`no snapshot found for ${deps.model.id} h=${input.horizonHours} — predict will return []`);
+        log.warn(`no snapshot found for ${deps.model.id} h=${horizonHours} — predict will return []`);
       }
     }
 
-    log.phase("running model.predict()");
+    log.phase("running model.predict()", { rawIncidents: input.rawIncidents.length });
     const rawOutputs = await deps.model.predict({
-      horizonHours: input.horizonHours,
+      horizonHours,
       windowStartMs,
       windowEndMs,
-      rawIncidents,
+      rawIncidents: input.rawIncidents,
       state,
     });
-    log.info(`model produced ${rawOutputs.length} raw output(s)`);
-
-    const punishment = input.punishmentFactor ?? 0;
-    const outputs = rawOutputs
-      .map((o) => {
-        const confidence = o.confidence ?? 0.5;
-        const penaltyMultiplier = Math.max(0, 1 - punishment * (1 - confidence));
-        const rate = (o.predictedRate ?? o.predictedCount) * penaltyMultiplier;
-        return {
-          ...o,
-          predictedCount: Math.round(o.predictedCount * penaltyMultiplier),
-          predictedRate: rate,
-          confidence: Math.max(0, Math.min(1, confidence * (1 - punishment * 0.5))),
-        };
-      })
-      .filter((o) => o.predictedRate > 0);
-    log.info(`after punishment(${punishment}) filter: ${outputs.length} prediction(s)`);
+    const outputs = rawOutputs.filter((o) => (o.predictedRate ?? o.predictedCount) > 0);
+    log.info(`model produced ${rawOutputs.length} output(s), ${outputs.length} with a positive rate`);
 
     log.phase("inserting predictions");
     await deps.predictionRepo.insertPredictions(
@@ -157,7 +131,7 @@ export async function runPrediction(
         incidentType: o.incidentType,
         city: o.city,
         predictedCount: o.predictedCount,
-        predictedRate: o.predictedRate,
+        predictedRate: o.predictedRate ?? o.predictedCount,
         confidence: o.confidence,
         lat: o.lat,
         lng: o.lng,
@@ -165,10 +139,7 @@ export async function runPrediction(
     );
 
     await deps.predictionRepo.updateRunStatus(run.id, "completed");
-    log.done("run completed", {
-      predictionsWritten: outputs.length,
-      rawIncidents: rawIncidents.length,
-    });
+    log.done("run completed", { predictionsWritten: outputs.length });
     return await deps.predictionRepo.getRun(run.id);
   } catch (e) {
     log.fail("run failed", e);
