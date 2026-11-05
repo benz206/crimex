@@ -3,6 +3,7 @@
 import { memo, useMemo, useState } from "react";
 import { getIncidentStyle } from "@/lib/incidentStyle";
 import { Skeleton, SkeletonCardList } from "@/components/Skeleton";
+import { computeStats } from "@/lib/predictions/domain/stats";
 
 type PredictionRun = {
   id: string;
@@ -139,26 +140,6 @@ const PredictionItem = memo(function PredictionItem({
     </button>
   );
 });
-
-function computeStats(predictions: Prediction[]) {
-  const evaluated = predictions.filter((p) => p.actualCount != null);
-  if (evaluated.length === 0) return null;
-
-  let totalAbsError = 0;
-  let hits = 0;
-  for (const p of evaluated) {
-    const actual = p.actualCount!;
-    totalAbsError += Math.abs(p.predictedCount - actual);
-    if (p.predictedCount > 0 && actual > 0) hits++;
-  }
-
-  return {
-    total: predictions.length,
-    evaluatedCount: evaluated.length,
-    mae: totalAbsError / evaluated.length,
-    hitRate: hits / evaluated.length,
-  };
-}
 
 type Props = {
   data: PredictionData | null;

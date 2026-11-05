@@ -4,6 +4,7 @@ import { useAccessToken } from "@/lib/useAccessToken";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { NavBar } from "@/components/NavBar";
+import { computeStats } from "@/lib/predictions/domain/stats";
 
 type PredictionRun = {
   id: string;
@@ -45,33 +46,6 @@ const STATUS_COLORS: Record<string, string> = {
   completed: "text-[color:var(--success)]",
   failed: "text-[color:var(--danger)]",
 };
-
-function computeStats(predictions: Prediction[]) {
-  const evaluated = predictions.filter((p) => p.actualCount != null);
-  if (evaluated.length === 0) return null;
-
-  let totalAbsError = 0;
-  let hits = 0;
-  let scoreSum = 0;
-  let scored = 0;
-  for (const p of evaluated) {
-    const actual = p.actualCount!;
-    totalAbsError += Math.abs(p.predictedCount - actual);
-    if (p.predictedCount > 0 && actual > 0) hits++;
-    if (p.score != null) {
-      scoreSum += p.score;
-      scored++;
-    }
-  }
-
-  return {
-    total: predictions.length,
-    evaluatedCount: evaluated.length,
-    mae: totalAbsError / evaluated.length,
-    hitRate: hits / evaluated.length,
-    avgScore: scored > 0 ? scoreSum / scored : null,
-  };
-}
 
 export function PredictionDetailClient({ runId }: { runId: string }) {
   useAccessToken();

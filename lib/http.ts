@@ -43,6 +43,25 @@ export function requireCronSecret(req: Request): void {
   }
 }
 
+export async function callStep(
+  handler: (req: Request) => Promise<Response>,
+  path: string,
+  auth: string,
+): Promise<{ status: number; body: unknown }> {
+  const childReq = new Request(`http://internal${path}`, {
+    method: "GET",
+    headers: { authorization: auth },
+  });
+  const res = await handler(childReq);
+  let body: unknown = null;
+  try {
+    body = await res.clone().json();
+  } catch {
+    body = await res.text().catch(() => null);
+  }
+  return { status: res.status, body };
+}
+
 export async function requireSupabaseUser(
   req: Request,
 ): Promise<{ userId: string; email: string | null }> {

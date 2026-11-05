@@ -79,7 +79,8 @@ lib/                          # Shared utilities and business logic
 │       └── marketSeed.ts      # Auto-generates markets from ArcGIS data
 └── predictions/              # CLEAN/HEXAGONAL ARCHITECTURE for crime prediction engine
     ├── domain/
-    │   └── types.ts           # PredictionRun, Prediction, ModelMeta, RunStatus, IncidentAggregate, etc.
+    │   ├── types.ts           # PredictionRun, Prediction, ModelMeta, RunStatus, IncidentAggregate, etc.
+    │   └── stats.ts           # computeStats — run summary shared by the run page and map panel
     ├── application/
     │   ├── errors.ts          # Re-exports the base errors from lib/errors.ts
     │   ├── ports.ts           # PredictionModelPort, IncidentDataPort, PredictionRepo interfaces
