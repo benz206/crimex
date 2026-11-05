@@ -4,6 +4,9 @@ import { useAccessToken } from "@/lib/useAccessToken";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavBar } from "@/components/NavBar";
+import { Notice, type NoticeMessage } from "@/components/Notice";
+import { formatCents } from "@/lib/money";
+import { formatTorontoDateTime } from "@/lib/time";
 
 type Market = {
   id: string;
@@ -36,7 +39,7 @@ export function MarketsClient() {
   const [closeTime, setCloseTime] = useState("");
   const [fundAmount, setFundAmount] = useState("100");
   const [marketType, setMarketType] = useState<"orderbook" | "parimutuel">("orderbook");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<NoticeMessage | null>(null);
 
   const load = useCallback(async () => {
     const marketsFetch = fetch("/api/markets", { cache: "no-store" })
@@ -82,7 +85,7 @@ export function MarketsClient() {
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Failed to create market.");
+      setMsg({ tone: "error", text: j.message ?? "Failed to create market." });
       return;
     }
     setTitle("");
@@ -99,7 +102,7 @@ export function MarketsClient() {
     setMsg(null);
     const amountCents = dollarsToCents(fundAmount);
     if (!Number.isInteger(amountCents) || amountCents <= 0) {
-      setMsg("Enter a valid funding amount.");
+      setMsg({ tone: "error", text: "Enter a valid funding amount." });
       return;
     }
     const res = await fetch("/api/me/wallet", {
@@ -109,10 +112,11 @@ export function MarketsClient() {
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Funding failed.");
+      setMsg({ tone: "error", text: j.message ?? "Funding failed." });
       return;
     }
     setWallet({ balanceCents: Number(j.wallet.balanceCents ?? 0) });
+    setMsg({ tone: "success", text: `Added ${formatCents(amountCents)} of play money.` });
   }, [token, authHeaders, fundAmount]);
 
   const claimBonus = useCallback(async () => {
@@ -124,10 +128,11 @@ export function MarketsClient() {
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Bonus claim failed.");
+      setMsg({ tone: "error", text: j.message ?? "Bonus claim failed." });
       return;
     }
     setWallet({ balanceCents: Number(j.wallet.balanceCents ?? 0) });
+    setMsg({ tone: "success", text: "Daily bonus claimed. $10.00 of play money added." });
   }, [token, authHeaders]);
 
   return (
@@ -136,9 +141,9 @@ export function MarketsClient() {
         <NavBar title="Markets" subtitle="Play-money Kalshi-style markets." />
 
         {msg && (
-          <div className="mt-4 ui-card text-[11px] leading-4 text-(--danger)">
-            {msg}
-          </div>
+          <Notice tone={msg.tone} className="mt-4">
+            {msg.text}
+          </Notice>
         )}
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -147,7 +152,7 @@ export function MarketsClient() {
             <div className="mt-1 text-[11px] leading-4 text-white/60">
               {token
                 ? wallet
-                  ? `Balance: $${(wallet.balanceCents / 100).toFixed(2)}`
+                  ? `Balance: ${formatCents(wallet.balanceCents)}`
                   : <div className="mt-1 h-3 w-32 animate-pulse rounded bg-white/[0.08]" />
                 : "Sign in to trade."}
             </div>
@@ -269,7 +274,7 @@ export function MarketsClient() {
                     </div>
                   </div>
                   <div className="text-[11px] text-white/50">
-                    {new Date(m.createdAtMs).toLocaleString()}
+                    {formatTorontoDateTime(m.createdAtMs)}
                   </div>
                 </Link>
               ))

@@ -4,6 +4,8 @@ import { useAccessToken } from "@/lib/useAccessToken";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { NavBar } from "@/components/NavBar";
+import { Notice } from "@/components/Notice";
+import { formatTorontoDateTime, formatTorontoRange } from "@/lib/time";
 import { computeStats } from "@/lib/predictions/domain/stats";
 
 type PredictionRun = {
@@ -85,7 +87,9 @@ export function PredictionDetailClient({ runId }: { runId: string }) {
           <Link className="ui-btn h-9 px-3 text-[13px]" href="/predictions">
             ← Back
           </Link>
-          <div className="mt-4 ui-card text-[11px] leading-4 text-(--danger)">{error}</div>
+          <Notice tone="error" className="mt-4">
+            {error}
+          </Notice>
         </div>
       </div>
     );
@@ -124,13 +128,12 @@ export function PredictionDetailClient({ runId }: { runId: string }) {
             <div className="text-white/90">{run.horizonHours} hours</div>
             <div className="text-white/60">Window</div>
             <div className="text-white/90">
-              {new Date(run.windowStartMs).toLocaleString()} →{" "}
-              {new Date(run.windowEndMs).toLocaleString()}
+              {formatTorontoRange(run.windowStartMs, run.windowEndMs)}
             </div>
             <div className="text-white/60">Triggered by</div>
             <div className="text-white/90">{run.triggeredBy}</div>
             <div className="text-white/60">Created</div>
-            <div className="text-white/90">{new Date(run.createdAtMs).toLocaleString()}</div>
+            <div className="text-white/90">{formatTorontoDateTime(run.createdAtMs)}</div>
             {run.errorMessage && (
               <>
                 <div className="text-white/60">Error</div>

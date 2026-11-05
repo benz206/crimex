@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from "react";
 import { getIncidentStyle } from "@/lib/incidentStyle";
 import { Skeleton, SkeletonCardList } from "@/components/Skeleton";
 import { computeStats } from "@/lib/predictions/domain/stats";
+import { formatTorontoDateTime, formatTorontoRange } from "@/lib/time";
 
 type PredictionRun = {
   id: string;
@@ -129,8 +130,8 @@ const PredictionItem = memo(function PredictionItem({
           )}
         </div>
         <div className="col-span-2 text-[10px] text-white/45">
-          Created: {new Date(prediction.createdAtMs).toLocaleString()} • Evaluated:{" "}
-          {prediction.evaluatedAtMs ? new Date(prediction.evaluatedAtMs).toLocaleString() : "N/A"}
+          Created: {formatTorontoDateTime(prediction.createdAtMs)} • Evaluated:{" "}
+          {prediction.evaluatedAtMs ? formatTorontoDateTime(prediction.evaluatedAtMs) : "N/A"}
         </div>
       </div>
       <div
@@ -266,33 +267,21 @@ export function PredictionsPanel({
                 <span className="text-white/90 text-right">{data.run.horizonHours}h</span>
                 <span className="text-white/50">Window</span>
                 <span className="text-white/90 text-right text-[10px]">
-                  {new Date(data.run.windowStartMs).toLocaleString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}{" "}
-                  →{" "}
-                  {new Date(data.run.windowEndMs).toLocaleString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
+                  {formatTorontoRange(data.run.windowStartMs, data.run.windowEndMs)}
                 </span>
                 <span className="text-white/50">Triggered</span>
                 <span className="text-white/90 text-right">{data.run.triggeredBy}</span>
                 <span className="text-white/50">Created</span>
                 <span className="text-white/90 text-right">
-                  {new Date(data.run.createdAtMs).toLocaleString()}
+                  {formatTorontoDateTime(data.run.createdAtMs)}
                 </span>
                 <span className="text-white/50">Started</span>
                 <span className="text-white/90 text-right">
-                  {data.run.startedAtMs ? new Date(data.run.startedAtMs).toLocaleString() : "N/A"}
+                  {data.run.startedAtMs ? formatTorontoDateTime(data.run.startedAtMs) : "N/A"}
                 </span>
                 <span className="text-white/50">Completed</span>
                 <span className="text-white/90 text-right">
-                  {data.run.completedAtMs ? new Date(data.run.completedAtMs).toLocaleString() : "N/A"}
+                  {data.run.completedAtMs ? formatTorontoDateTime(data.run.completedAtMs) : "N/A"}
                 </span>
               </div>
             </div>
@@ -442,8 +431,8 @@ export function PredictionsPanel({
                               #{r.shortId} • {r.modelId} • {r.horizonHours}h
                             </div>
                             <div className="mt-1 text-[10px] text-white/45">
-                              {r.startedAtMs ? new Date(r.startedAtMs).toLocaleString() : "N/A"} →{" "}
-                              {r.completedAtMs ? new Date(r.completedAtMs).toLocaleString() : "N/A"}
+                              {r.startedAtMs ? formatTorontoDateTime(r.startedAtMs) : "N/A"} →{" "}
+                              {r.completedAtMs ? formatTorontoDateTime(r.completedAtMs) : "N/A"}
                             </div>
                           </div>
                           <div className={`text-[11px] ${STATUS_COLORS[r.status] ?? "text-white/70"}`}>

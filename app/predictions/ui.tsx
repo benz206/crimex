@@ -5,6 +5,8 @@ import { getSupabaseClient } from "@/lib/supabase";
 import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavBar } from "@/components/NavBar";
+import { Notice, type NoticeMessage } from "@/components/Notice";
+import { Term } from "@/components/Term";
 import {
   CalibrationChart,
   PredictedVsActualChart,
@@ -158,7 +160,7 @@ function relativeTime(ms: number | null): string {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
-function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function StatCard({ label, value, sub }: { label: React.ReactNode; value: string; sub?: string }) {
   return (
     <div className="ui-card flex flex-col items-center justify-center px-3 py-3 text-center">
       <div className="text-[20px] font-bold leading-tight text-white/95">{value}</div>
@@ -299,7 +301,7 @@ export function PredictionsClient() {
     { id: "baseline-v1", trainable: true, hasSnapshot: false, snapshotHorizons: [], snapshotUpdatedAtMs: null },
   ]);
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<NoticeMessage | null>(null);
   const [runLimit, setRunLimit] = useState(5);
   const [stats, setStats] = useState<ConsolidatedStats | null>(null);
   const [showStats, setShowStats] = useState(true);
@@ -348,12 +350,13 @@ export function PredictionsClient() {
         message?: string;
       };
       if (!res.ok) {
-        setMsg(j.error ?? j.message ?? "Reset failed.");
+        setMsg({ tone: "error", text: j.message ?? j.error ?? "Reset failed." });
         return;
       }
-      setMsg(
-        `Reset complete — deleted ${j.deletedRuns ?? 0} runs, ${j.deletedPredictions ?? 0} predictions, ${j.deletedCheckJobs ?? 0} check jobs, ${j.deletedActualCache ?? 0} cached actuals.`,
-      );
+      setMsg({
+        tone: "success",
+        text: `Reset complete — deleted ${j.deletedRuns ?? 0} runs, ${j.deletedPredictions ?? 0} predictions, ${j.deletedCheckJobs ?? 0} check jobs, ${j.deletedActualCache ?? 0} cached actuals.`,
+      });
       setResetConfirm(false);
       await load();
     } finally {
@@ -373,7 +376,7 @@ export function PredictionsClient() {
       });
       const j = await res.json();
       if (!res.ok) {
-        setMsg(j.message ?? "Failed to trigger run.");
+        setMsg({ tone: "error", text: j.message ?? "Failed to trigger run." });
         return;
       }
       await load();
@@ -397,22 +400,26 @@ export function PredictionsClient() {
         | { checkJob?: CheckJob; message?: string }
         | (ConsolidationResponse & { message?: string });
       if (!res.ok) {
-        setMsg((j as { message?: string }).message ?? "Failed to check predictions.");
+        setMsg({
+          tone: "error",
+          text: (j as { message?: string }).message ?? "Failed to check predictions.",
+        });
         return;
       }
       const maybeJob = "checkJob" in j ? j.checkJob : null;
       if (!maybeJob?.id) {
         const fallback = j as ConsolidationResponse;
-        setMsg(
-          `Checked ${fallback.checked ?? 0}/${fallback.expiredRunCount ?? fallback.checked ?? 0} expired runs, consolidated ${fallback.consolidated ?? 0}, rechecked ${fallback.rechecked ?? 0}, reconsolidated ${fallback.reconsolidated ?? 0}. Total consolidations: ${fallback.totalConsolidated ?? 0}.`,
-        );
+        setMsg({
+          tone: "success",
+          text: `Checked ${fallback.checked ?? 0}/${fallback.expiredRunCount ?? fallback.checked ?? 0} expired runs, consolidated ${fallback.consolidated ?? 0}, rechecked ${fallback.rechecked ?? 0}, reconsolidated ${fallback.reconsolidated ?? 0}. Total consolidations: ${fallback.totalConsolidated ?? 0}.`,
+        });
         setCheckProgress({ label: "Done", done: 100, total: 100, percent: 100 });
         await load();
         return;
       }
       setCheckJobId(maybeJob.id);
       finalizedCheckJobIdRef.current = null;
-      setMsg("Check & consolidate started. Waiting for live progress...");
+      setMsg({ tone: "info", text: "Check & consolidate started. Waiting for live progress..." });
     } finally {
       setChecking(false);
     }
@@ -444,12 +451,13 @@ export function PredictionsClient() {
       if (finalizedCheckJobIdRef.current === job.id) return;
       finalizedCheckJobIdRef.current = job.id;
       if (job.status === "completed") {
-        setMsg(
-          `Checked ${job.checked}/${job.expiredRunCount} expired runs, consolidated ${job.consolidated}, rechecked ${job.rechecked}, reconsolidated ${job.reconsolidated}. Total consolidations: ${job.totalConsolidated}.`,
-        );
+        setMsg({
+          tone: "success",
+          text: `Checked ${job.checked}/${job.expiredRunCount} expired runs, consolidated ${job.consolidated}, rechecked ${job.rechecked}, reconsolidated ${job.reconsolidated}. Total consolidations: ${job.totalConsolidated}.`,
+        });
         await load();
       } else {
-        setMsg(job.errorMessage ?? "Check & consolidate failed.");
+        setMsg({ tone: "error", text: job.errorMessage ?? "Check & consolidate failed." });
       }
       setTimeout(() => {
         setCheckProgress(null);
@@ -553,9 +561,9 @@ export function PredictionsClient() {
         />
 
         {msg && (
-          <div className="ui-card mt-4 text-[11px] leading-4 text-(--danger)">
-            {msg}
-          </div>
+          <Notice tone={msg.tone} className="mt-4">
+            {msg.text}
+          </Notice>
         )}
 
         {showStats && stats && (
@@ -577,9 +585,16 @@ export function PredictionsClient() {
                 <StatCard label="Total Runs" value={String(stats.totalRuns)} />
                 <StatCard label="Evaluated" value={String(stats.evaluatedRuns)} sub={`of ${stats.completedRuns} completed`} />
                 <StatCard label="Predictions" value={String(stats.totalPredictions)} sub={`${stats.evaluatedPredictions} scored`} />
-                <StatCard label="Avg Score" value={pct(stats.overallAvgScore)} sub="1 − Brier" />
-                <StatCard label="MAE" value={stats.overallMAE != null ? stats.overallMAE.toFixed(2) : "—"} />
-                <StatCard label="Hit Rate" value={pct(stats.overallHitRate)} />
+                <StatCard
+                  label={<Term term="accuracyScore">Avg Score</Term>}
+                  value={pct(stats.overallAvgScore)}
+                  sub="100% is perfect. Guessing 50/50 scores 75%."
+                />
+                <StatCard
+                  label={<Term term="averageMiss">MAE</Term>}
+                  value={stats.overallMAE != null ? stats.overallMAE.toFixed(2) : "—"}
+                />
+                <StatCard label={<Term term="hitRate">Hit Rate</Term>} value={pct(stats.overallHitRate)} />
               </div>
             </div>
 
@@ -631,7 +646,9 @@ export function PredictionsClient() {
             </div>
 
             <div className="ui-panel p-4">
-              <div className="text-[13px] font-semibold text-white/90">Calibration</div>
+              <div className="text-[13px] font-semibold text-white/90">
+                <Term term="calibration">Calibration</Term>
+              </div>
               <div className="mt-3">
                 <CalibrationChart bins={stats.calibration} />
               </div>

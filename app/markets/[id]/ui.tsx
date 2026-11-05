@@ -3,6 +3,10 @@
 import { useAccessToken } from "@/lib/useAccessToken";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavBar } from "@/components/NavBar";
+import { Notice, type NoticeMessage } from "@/components/Notice";
+import { Term } from "@/components/Term";
+import { formatCents } from "@/lib/money";
+import { formatTorontoDateTime } from "@/lib/time";
 
 type Market = {
   id: string;
@@ -79,10 +83,6 @@ function shortenUserId(id: string | null) {
   return `${id.slice(0, 6)}…${id.slice(-4)}`;
 }
 
-function formatMoney(cents: number) {
-  return `$${(Number(cents) / 100).toFixed(2)}`;
-}
-
 export function MarketClient({
   marketId,
   initialMarket = null,
@@ -115,7 +115,7 @@ export function MarketClient({
   const [priceCents, setPriceCents] = useState(50);
   const [qty, setQty] = useState(1);
   const [betAmount, setBetAmount] = useState("10");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<NoticeMessage | null>(null);
 
   const load = useCallback(async () => {
     setMsg(null);
@@ -129,7 +129,7 @@ export function MarketClient({
       .then((res) => res.json().then((j) => ({ ok: res.ok, j })))
       .then(({ ok, j }) => {
         if (!ok) {
-          setMsg(j.message ?? "Failed to load market.");
+          setMsg({ tone: "error", text: j.message ?? "Failed to load market." });
           return;
         }
         setMarket((prev) => ({ ...j.market, createdByDisplay: prev?.createdByDisplay ?? j.market.createdByDisplay }));
@@ -189,7 +189,7 @@ export function MarketClient({
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Order failed.");
+      setMsg({ tone: "error", text: j.message ?? "Order failed." });
       return;
     }
     if (j.order) setLastOrder(j.order);
@@ -197,6 +197,10 @@ export function MarketClient({
     setPositions(j.positions ?? []);
     setWallet(j.wallet ?? null);
     await load();
+    setMsg({
+      tone: "success",
+      text: `Order placed: ${side} ${qty} ${outcome} ${qty === 1 ? "share" : "shares"} at ${priceCents} cents each.`,
+    });
   }, [token, authHeaders, marketId, outcome, side, priceCents, qty, load]);
 
   const cancelLast = useCallback(async () => {
@@ -208,7 +212,7 @@ export function MarketClient({
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Cancel failed.");
+      setMsg({ tone: "error", text: j.message ?? "Cancel failed." });
       return;
     }
     setLastOrder((o) => (o ? { ...o, status: "cancelled", remainingQty: 0 } : o));
@@ -225,7 +229,7 @@ export function MarketClient({
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Resolve failed.");
+      setMsg({ tone: "error", text: j.message ?? "Resolve failed." });
       return;
     }
     await load();
@@ -236,7 +240,7 @@ export function MarketClient({
     setMsg(null);
     const amountCents = Math.round(Number(betAmount) * 100);
     if (!Number.isFinite(amountCents) || amountCents <= 0) {
-      setMsg("Enter a valid bet amount.");
+      setMsg({ tone: "error", text: "Enter a valid bet amount." });
       return;
     }
     const res = await fetch(`/api/markets/${marketId}/parimutuel/bet`, {
@@ -246,11 +250,12 @@ export function MarketClient({
     });
     const j = await res.json();
     if (!res.ok) {
-      setMsg(j.message ?? "Bet failed.");
+      setMsg({ tone: "error", text: j.message ?? "Bet failed." });
       return;
     }
     setWallet(j.wallet ?? null);
     setPool(j.pool ?? null);
+    setMsg({ tone: "success", text: `Bet placed: ${formatCents(amountCents)} on ${outcome}.` });
   }, [token, betAmount, marketId, authHeaders, outcome]);
 
   return (
@@ -259,15 +264,17 @@ export function MarketClient({
         <NavBar title={market?.title ?? "Market"} subtitle={market?.status ?? "Loading..."} backHref="/markets" backLabel="Markets" />
 
         {msg && (
-          <div className="mt-4 ui-card text-[11px] leading-4 text-(--danger)">
-            {msg}
-          </div>
+          <Notice tone={msg.tone} className="mt-4">
+            {msg.text}
+          </Notice>
         )}
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {market?.marketType !== "parimutuel" ? (
             <div className="ui-panel p-4">
-              <div className="text-[13px] font-semibold text-white/90">Order book</div>
+              <div className="text-[13px] font-semibold text-white/90">
+                <Term term="orderBook">Order book</Term>
+              </div>
               <div className="mt-3 grid grid-cols-2 gap-3 text-[12px] text-white/70">
                 <div className="ui-card">
                   <div className="text-[11px] text-white/60">YES</div>
@@ -275,7 +282,7 @@ export function MarketClient({
                     <div className="mt-1 h-3 w-3/4 animate-pulse rounded bg-white/[0.08]" />
                   ) : (
                     <div className="mt-1">
-                      Bid: {top?.bestBidYes ?? "—"} / Ask: {top?.bestAskYes ?? "—"}
+                      <Term term="bid">Bid</Term>: {top?.bestBidYes ?? "—"} / <Term term="ask">Ask</Term>: {top?.bestAskYes ?? "—"}
                     </div>
                   )}
                 </div>
@@ -285,7 +292,7 @@ export function MarketClient({
                     <div className="mt-1 h-3 w-3/4 animate-pulse rounded bg-white/[0.08]" />
                   ) : (
                     <div className="mt-1">
-                      Bid: {top?.bestBidNo ?? "—"} / Ask: {top?.bestAskNo ?? "—"}
+                      <Term term="bid">Bid</Term>: {top?.bestBidNo ?? "—"} / <Term term="ask">Ask</Term>: {top?.bestAskNo ?? "—"}
                     </div>
                   )}
                 </div>
@@ -293,7 +300,9 @@ export function MarketClient({
             </div>
           ) : (
             <div className="ui-panel p-4">
-              <div className="text-[13px] font-semibold text-white/90">Pool</div>
+              <div className="text-[13px] font-semibold text-white/90">
+                <Term term="pool">Pool</Term>
+              </div>
               <div className="mt-3 grid grid-cols-2 gap-3 text-[12px] text-white/70">
                 <div className="ui-card">
                   <div className="text-[11px] text-white/60">YES</div>
@@ -301,7 +310,7 @@ export function MarketClient({
                     <div className="mt-1 h-3 w-3/4 animate-pulse rounded bg-white/[0.08]" />
                   ) : (
                     <div className="mt-1">
-                      ${(Number(pool?.yesPoolCents ?? 0) / 100).toFixed(2)}
+                      {formatCents(Number(pool?.yesPoolCents ?? 0))}
                     </div>
                   )}
                 </div>
@@ -311,7 +320,7 @@ export function MarketClient({
                     <div className="mt-1 h-3 w-3/4 animate-pulse rounded bg-white/[0.08]" />
                   ) : (
                     <div className="mt-1">
-                      ${(Number(pool?.noPoolCents ?? 0) / 100).toFixed(2)}
+                      {formatCents(Number(pool?.noPoolCents ?? 0))}
                     </div>
                   )}
                 </div>
@@ -324,7 +333,7 @@ export function MarketClient({
             <div className="mt-1 text-[11px] leading-4 text-white/60">
               {token
                 ? wallet
-                  ? `Balance: $${(Number(wallet.balanceCents) / 100).toFixed(2)}`
+                  ? `Balance: ${formatCents(Number(wallet.balanceCents))}`
                   : <div className="mt-1 h-3 w-32 animate-pulse rounded bg-white/[0.08]" />
                 : "Sign in to trade."}
             </div>
@@ -347,13 +356,13 @@ export function MarketClient({
               <div className="ui-card text-[12px] text-white/80">
                 <div className="text-[11px] text-white/60">Open</div>
                 <div className="mt-1">
-                  {market?.openTimeMs ? new Date(market.openTimeMs).toLocaleString() : "—"}
+                  {market?.openTimeMs ? formatTorontoDateTime(market.openTimeMs) : "—"}
                 </div>
               </div>
               <div className="ui-card text-[12px] text-white/80">
                 <div className="text-[11px] text-white/60">Close</div>
                 <div className="mt-1">
-                  {market?.closeTimeMs ? new Date(market.closeTimeMs).toLocaleString() : "—"}
+                  {market?.closeTimeMs ? formatTorontoDateTime(market.closeTimeMs) : "—"}
                 </div>
               </div>
             </div>
@@ -363,7 +372,7 @@ export function MarketClient({
         {market?.marketType !== "parimutuel" ? (
           <div className="mt-3 ui-panel p-4">
             <div className="text-[13px] font-semibold text-white/90">Place order</div>
-            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
+            <div className="mt-3 grid grid-cols-1 items-end gap-2 md:grid-cols-4">
               <select
                 className="ui-select"
                 value={side}
@@ -382,23 +391,35 @@ export function MarketClient({
                 <option value="YES">YES</option>
                 <option value="NO">NO</option>
               </select>
-              <input
-                className="ui-input"
-                type="number"
-                min={0}
-                max={100}
-                value={priceCents}
-                onChange={(e) => setPriceCents(Number(e.target.value))}
-                disabled={!token}
-              />
-              <input
-                className="ui-input"
-                type="number"
-                min={1}
-                value={qty}
-                onChange={(e) => setQty(Number(e.target.value))}
-                disabled={!token}
-              />
+              <div>
+                <div className="ui-label mb-1">
+                  <Term term="pricePerShare">Price per share (cents)</Term>
+                </div>
+                <input
+                  className="ui-input"
+                  type="number"
+                  aria-label="Price per share in cents"
+                  min={0}
+                  max={100}
+                  value={priceCents}
+                  onChange={(e) => setPriceCents(Number(e.target.value))}
+                  disabled={!token}
+                />
+              </div>
+              <div>
+                <div className="ui-label mb-1">
+                  <Term term="shares">Number of shares</Term>
+                </div>
+                <input
+                  className="ui-input"
+                  type="number"
+                  aria-label="Number of shares"
+                  min={1}
+                  value={qty}
+                  onChange={(e) => setQty(Number(e.target.value))}
+                  disabled={!token}
+                />
+              </div>
             </div>
             <button
               type="button"
@@ -456,10 +477,10 @@ export function MarketClient({
                     <div key={b.id} className="ui-card text-[12px] text-white/80">
                       <div className="flex items-center justify-between gap-2">
                         <div className="font-semibold text-white/90">
-                          {b.outcome} · {formatMoney(b.amount_cents)}
+                          {b.outcome} · {formatCents(Number(b.amount_cents))}
                         </div>
                         <div className="text-[11px] text-white/50">
-                          {new Date(b.created_at).toLocaleTimeString()}
+                          {formatTorontoDateTime(Date.parse(b.created_at))}
                         </div>
                       </div>
                       <div className="mt-1 text-[11px] text-white/60">
@@ -495,7 +516,7 @@ export function MarketClient({
                           {t.outcome} {t.qty} @ {t.price_cents}
                         </div>
                         <div className="text-[11px] text-white/50">
-                          {new Date(t.created_at).toLocaleTimeString()}
+                          {formatTorontoDateTime(Date.parse(t.created_at))}
                         </div>
                       </div>
                       <div className="mt-1 text-[11px] text-white/60">
@@ -533,7 +554,7 @@ export function MarketClient({
                       </div>
                       <div className="mt-1 text-[11px] text-white/60">
                         {lastOrder.status} • remaining {lastOrder.remainingQty} •{" "}
-                        {new Date(lastOrder.createdAtMs).toLocaleString()}
+                        {formatTorontoDateTime(lastOrder.createdAtMs)}
                       </div>
                       <div className="mt-1 break-all font-mono text-[11px] text-white/55">
                         {lastOrder.id}
