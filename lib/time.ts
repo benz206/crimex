@@ -169,3 +169,41 @@ export function formatUtcMsForDatetimeLocalValue(ms: number) {
     d.getUTCDate(),
   )}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 }
+
+function torontoDisplayParts(ms: number) {
+  assertFinite(ms, "ms");
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) throw new Error("Invalid date");
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TORONTO_TZ,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(d);
+  const get = (t: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === t)?.value ?? "";
+  return {
+    date: `${get("month")} ${get("day")}`,
+    time: `${get("hour")}:${get("minute")}`,
+    period: get("dayPeriod").toUpperCase(),
+  };
+}
+
+export function formatTorontoDateTime(ms: number) {
+  const p = torontoDisplayParts(ms);
+  return `${p.date}, ${p.time} ${p.period} ET`;
+}
+
+export function formatTorontoRange(startMs: number, endMs: number) {
+  const s = torontoDisplayParts(startMs);
+  const e = torontoDisplayParts(endMs);
+  if (s.date !== e.date) {
+    return `${s.date}, ${s.time} ${s.period} – ${e.date}, ${e.time} ${e.period} ET`;
+  }
+  if (s.period !== e.period) {
+    return `${s.date}, ${s.time} ${s.period} – ${e.time} ${e.period} ET`;
+  }
+  return `${s.date}, ${s.time}–${e.time} ${e.period} ET`;
+}
