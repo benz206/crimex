@@ -1,4 +1,4 @@
-import { getSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { getServiceRoleServerClient } from "@/lib/supabase";
 import { requireCronSecret } from "@/lib/predictions/presentation/http";
 import { httpErrorResponse } from "@/lib/predictions/presentation/http";
 
@@ -25,7 +25,7 @@ async function handleResolveAdmin(req: Request): Promise<Response> {
         ? Math.min(200, Math.floor(maxRaw))
         : DEFAULT_MAX;
 
-    const supabaseAdmin = getSupabaseAdminClient();
+    const supabaseAdmin = getServiceRoleServerClient();
 
     const { data: pendingSeeds, error: fetchError } = await supabaseAdmin
       .from("market_seeds")

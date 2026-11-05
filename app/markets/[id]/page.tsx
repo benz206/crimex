@@ -1,6 +1,5 @@
 import { SupabaseMarketRepo } from "@/lib/markets/infrastructure/supabaseRepos";
 import { getServiceRoleServerClient } from "@/lib/supabase";
-import { getSupabaseAdminClient } from "@/lib/supabaseAdmin";
 import { MarketClient } from "./ui";
 
 export async function generateMetadata({
@@ -50,8 +49,7 @@ export default async function MarketPage({
     if (market) {
       let createdByDisplay = "Unknown";
       try {
-        const admin = getSupabaseAdminClient();
-        const { data } = await admin.auth.admin.getUserById(market.createdBy);
+        const { data } = await sb.auth.admin.getUserById(market.createdBy);
         if (data.user?.email) {
           createdByDisplay = data.user.email.split("@")[0] ?? data.user.email;
         }

@@ -36,7 +36,7 @@ export function getServiceRoleServerClient(): SupabaseClient {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!url || !serviceRoleKey) throw new Error("Supabase service role not configured");
   _serviceRoleServerClient = createClient(url, serviceRoleKey, {
-    auth: { persistSession: false },
+    auth: { autoRefreshToken: false, persistSession: false },
   });
   return _serviceRoleServerClient;
 }

@@ -1,4 +1,4 @@
-import { getSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { getServiceRoleServerClient } from "@/lib/supabase";
 import { requireCronSecret, httpErrorResponse } from "@/lib/predictions/presentation/http";
 
 const DEFAULT_MAX = 20;
@@ -28,7 +28,7 @@ async function handleGenerateSeeds(req: Request): Promise<Response> {
         ? Math.min(100, Math.floor(maxRaw))
         : DEFAULT_MAX;
 
-    const sb = getSupabaseAdminClient();
+    const sb = getServiceRoleServerClient();
 
     const { data: runRows, error: runErr } = await sb
       .from("prediction_runs")

@@ -6,7 +6,7 @@ import type {
   ActualQuery,
 } from "../domain/types";
 import { fetchIncidentsGeoJSON } from "@/lib/arcgis";
-import { getSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { getServiceRoleServerClient } from "@/lib/supabase";
 
 export async function fetchDailyAggregates(opts: {
   startDate: string;
@@ -15,7 +15,7 @@ export async function fetchDailyAggregates(opts: {
   incidentType?: string;
 }): Promise<Array<{ day: string; city: string; incidentType: string; count: number }>> {
   try {
-    const supabaseAdmin = getSupabaseAdminClient();
+    const supabaseAdmin = getServiceRoleServerClient();
     const { data, error } = await supabaseAdmin.rpc("get_daily_incident_counts", {
       p_start_date: opts.startDate,
       p_end_date: opts.endDate,

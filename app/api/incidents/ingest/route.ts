@@ -1,5 +1,5 @@
 import { fetchIncidentsGeoJSON } from "@/lib/arcgis";
-import { getSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { getServiceRoleServerClient } from "@/lib/supabase";
 import { requireCronSecret } from "@/lib/predictions/presentation/http";
 import { httpErrorResponse } from "@/lib/predictions/presentation/http";
 
@@ -23,7 +23,7 @@ async function handleIngest(req: Request): Promise<Response> {
       filters: { startMs, endMs: nowMs },
     });
 
-    const supabaseAdmin = getSupabaseAdminClient();
+    const supabaseAdmin = getServiceRoleServerClient();
     let skipped = 0;
     const errors: string[] = [];
 
