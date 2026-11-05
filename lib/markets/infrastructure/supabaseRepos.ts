@@ -22,8 +22,16 @@ import {
   UnauthorizedError,
 } from "../application/errors";
 
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null && "message" in e && typeof e.message === "string") {
+    return e.message;
+  }
+  return String(e);
+}
+
 function mapRpcError(e: unknown): Error {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorMessage(e);
   if (msg.includes("unauthorized")) return new UnauthorizedError();
   if (msg.includes("cooldown")) return new BonusCooldownError();
   if (msg.includes("market_already_resolved")) return new MarketAlreadyResolvedError();
