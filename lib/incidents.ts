@@ -44,7 +44,8 @@ export async function fetchIncidents(input: {
 
   let q = sb
     .from("incidents")
-    .select("objectid,date_ms,city,description,case_no,lng,lat");
+    .select("objectid,date_ms,city,description,case_no,lng,lat")
+    .is("removed_at", null);
 
   const f = input.filters ?? {};
   const cities = (f.city ?? []).filter(

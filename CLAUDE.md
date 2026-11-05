@@ -35,9 +35,11 @@ Three roughly independent product surfaces share the same app:
 
 1. **Crime map** (`/`) — full-screen MapLibre map. `app/page.tsx` is a Client Component that lazy-loads `components/CrimeMap.tsx` via `next/dynamic({ ssr: false })`. Incidents come from ArcGIS by default, or Supabase `incidents` table when `NEXT_PUBLIC_SUPABASE_INCIDENTS=1`.
 2. **Prediction markets** (`/markets`, `/api/markets/*`, `/api/orders/*`) — play-money order-book and parimutuel markets. All matching/settlement logic lives in Postgres RPCs (`*_v1`), not JS.
-3. **Crime prediction engine** (`/predictions`, `/api/predictions/*`) — pluggable model registry; runs persisted to `prediction_runs` + `predictions` tables; trained model state in `prediction_model_snapshots`.
+3. **Crime prediction engine** (`/predictions`, `/api/predictions/*`) — pluggable model registry; runs persisted to `prediction_runs` + `predictions` tables; the current trained model version is listed in `prediction_model_versions` and its snapshot lives in R2.
 
-`lib/markets/` and `lib/predictions/` both follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + module errors) → `infrastructure/` (Supabase repos, matching engine, model implementations). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
+**Incident sources** (`lib/sources/`): each police feed is a typed `SourceConfig` (ArcGIS URL, field names, raw type → shared category map) registered in `lib/sources/registry.ts`. `ingest_incidents_v1` upserts a scan window into `incidents` keyed by `(source_id, source_key)` and logs adds/edits/removals to `incident_changes`. Load a source's history locally with `bun scripts/ingest_source.ts <sourceId> <days>`.
+
+`lib/markets/`, `lib/predictions/` and `lib/sources/` follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + module errors) → `infrastructure/` (Supabase repos, matching engine, model implementations). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
 
 API route handlers all follow the same wiring: read bearer token → build a per-request authed Supabase client (`createAuthedSupabaseClient(token)`) → construct repos → invoke use case → return JSON. Every module's errors extend the single `AppError` in `lib/errors.ts`; route handlers map them with `httpErrorResponse()` and guard requests with `requireBearerToken` / `requireSupabaseUser` / `requireCronSecret` / `assertAdmin`, all from `lib/http.ts`.
 
