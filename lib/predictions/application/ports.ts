@@ -6,8 +6,6 @@ import type {
   ActualIncident,
   RunFilters,
   RunStatus,
-  IncidentAggregate,
-  HistoricalQuery,
   ActualQuery,
   PredictInput,
   PredictOutput,
@@ -43,8 +41,6 @@ export interface PredictionModelPort {
 }
 
 export interface IncidentDataPort {
-  fetchHistorical(params: HistoricalQuery): Promise<IncidentAggregate[]>;
-  fetchActual(params: ActualQuery): Promise<IncidentAggregate[]>;
   fetchActualRaw(params: ActualQuery): Promise<ActualIncident[]>;
 }
 

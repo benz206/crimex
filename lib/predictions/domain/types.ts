@@ -75,23 +75,6 @@ export type RunFilters = {
   limit?: number;
 };
 
-export type IncidentAggregate = {
-  incidentType: string;
-  city: string | null;
-  count: number;
-  avgLat: number | null;
-  avgLng: number | null;
-  periodMs?: number;
-};
-
-export type HistoricalQuery = {
-  hourOfDay: number;
-  dayOfWeek: number;
-  weeksBack: number;
-  incidentTypes?: string[];
-  excludeRoadsideTests?: boolean;
-};
-
 export type ActualQuery = {
   windowStartMs: number;
   windowEndMs: number;
@@ -102,8 +85,7 @@ export type PredictInput = {
   horizonHours: number;
   windowStartMs: number;
   windowEndMs: number;
-  historicalData: IncidentAggregate[];
-  rawIncidents?: ActualIncident[];
+  rawIncidents: ActualIncident[];
   state: ModelState | null;
 };
 

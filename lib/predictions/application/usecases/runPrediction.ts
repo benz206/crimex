@@ -99,29 +99,14 @@ export async function runPrediction(
     await deps.predictionRepo.updateRunStatus(run.id, "running");
     log.phase("status → running");
 
-    const windowStart = new Date(windowStartMs);
     const weeksBack = input.historicalWeeksBack ?? 8;
-    log.phase("fetching historical data", {
-      hourOfDay: windowStart.getUTCHours(),
-      dayOfWeek: windowStart.getUTCDay(),
-      weeksBack,
+    log.phase("fetching historical data", { weeksBack });
+    const rawIncidents = await deps.incidentData.fetchActualRaw({
+      windowStartMs: windowStartMs - weeksBack * 7 * 24 * 60 * 60 * 1000,
+      windowEndMs: windowStartMs,
+      excludeRoadsideTests: input.excludeRoadsideTests ?? true,
     });
-    const [historicalData, rawIncidents] = await Promise.all([
-      deps.incidentData.fetchHistorical({
-        hourOfDay: windowStart.getUTCHours(),
-        dayOfWeek: windowStart.getUTCDay(),
-        weeksBack,
-        excludeRoadsideTests: input.excludeRoadsideTests ?? true,
-      }),
-      deps.incidentData.fetchActualRaw({
-        windowStartMs: windowStartMs - weeksBack * 7 * 24 * 60 * 60 * 1000,
-        windowEndMs: windowStartMs,
-        excludeRoadsideTests: input.excludeRoadsideTests ?? true,
-      }),
-    ]);
-    log.info(
-      `historical rows fetched: ${historicalData.length}, raw incidents: ${rawIncidents.length}`,
-    );
+    log.info(`raw incidents fetched: ${rawIncidents.length}`);
 
     let state = null;
     if (deps.model.usesSnapshot) {
@@ -143,7 +128,6 @@ export async function runPrediction(
       horizonHours: input.horizonHours,
       windowStartMs,
       windowEndMs,
-      historicalData,
       rawIncidents,
       state,
     });
@@ -183,7 +167,7 @@ export async function runPrediction(
     await deps.predictionRepo.updateRunStatus(run.id, "completed");
     log.done("run completed", {
       predictionsWritten: outputs.length,
-      historicalRows: historicalData.length,
+      rawIncidents: rawIncidents.length,
     });
     return await deps.predictionRepo.getRun(run.id);
   } catch (e) {
