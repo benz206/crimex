@@ -19,6 +19,19 @@ describe("countFeatures", () => {
   test("matches the training notebook's semi-open windows and Toronto weekday/hour", () => {
     expect(countFeatures(incidentTimes, anchorMs)).toEqual({ c24h: 1, c7d: 3, c4w: 1, c8w: 2 });
   });
+
+  test("with a lead cutoff counts only data before issue time but matches the window's weekday and hour", () => {
+    const windowStartMs = Date.parse("2026-12-01T05:00:00Z");
+    const issuedAtMs = windowStartMs - 12 * HOUR;
+    const times = [
+      issuedAtMs - HOUR,
+      issuedAtMs + HOUR,
+      issuedAtMs - 20 * HOUR,
+      Date.parse("2026-11-24T05:30:00Z"),
+      Date.parse("2026-10-20T04:10:00Z"),
+    ];
+    expect(countFeatures(times, windowStartMs, issuedAtMs)).toEqual({ c24h: 2, c7d: 3, c4w: 1, c8w: 2 });
+  });
 });
 
 describe("TrainedModel.predict", () => {
@@ -73,6 +86,15 @@ describe("TrainedModel.predict", () => {
     });
     expect(outputs).toHaveLength(1);
     expect(outputs[0]?.predictedRate).toBeCloseTo(5);
+  });
+
+  test("ignores incidents after issuedAtMs when forecasting with a lead", async () => {
+    const rawIncidents = [incident(anchorMs - HOUR), incident(anchorMs - 2 * HOUR), incident(anchorMs - 3 * HOUR)];
+    const input = { horizonHours: 4, windowStartMs: anchorMs, windowEndMs: anchorMs + 4 * HOUR, rawIncidents, state: { snapshot } };
+    const atStart = await new TrainedModel().predict(input);
+    const lead = await new TrainedModel().predict({ ...input, issuedAtMs: anchorMs - 12 * HOUR });
+    expect(atStart[0]?.predictedRate).toBeCloseTo(5);
+    expect(lead[0]?.predictedRate).toBeCloseTo(1);
   });
 
   test("skips groups the model was not trained on", async () => {

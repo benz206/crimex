@@ -168,14 +168,14 @@ export class SupabasePredictionRepo implements PredictionRepo {
     return this.mapRun(data);
   }
 
-  async findCronRun(modelId: string, horizonHours: number, windowStartMs: number) {
+  async findRun(modelId: string, horizonHours: number, windowStartMs: number, triggeredBy: TriggerType) {
     const { data, error } = await this.sb
       .from("prediction_runs")
       .select("*")
       .eq("model_id", modelId)
       .eq("horizon_hours", horizonHours)
       .eq("window_start", new Date(windowStartMs).toISOString())
-      .eq("triggered_by", "cron")
+      .eq("triggered_by", triggeredBy)
       .maybeSingle();
     if (error) throw error;
     return data ? this.mapRun(data) : null;
@@ -185,6 +185,7 @@ export class SupabasePredictionRepo implements PredictionRepo {
     let q = this.sb
       .from("prediction_runs")
       .select("*")
+      .neq("triggered_by", "lead")
       .order("created_at", { ascending: false });
     if (filters?.status) q = q.eq("status", filters.status);
     if (filters?.modelId) q = q.eq("model_id", filters.modelId);

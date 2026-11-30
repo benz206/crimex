@@ -1,7 +1,9 @@
 import { getServiceRoleServerClient } from "@/lib/supabase";
 import { httpErrorResponse, requireCronSecret } from "@/lib/http";
+import { resolveSeeds } from "@/lib/markets/auto/resolveSeeds";
 
 const DEFAULT_MAX = 50;
+const LATE_DATA_DELAY_MS = 24 * 60 * 60 * 1000;
 
 type MarketSeedRow = {
   id: string;
@@ -30,7 +32,7 @@ async function handleResolveAdmin(req: Request): Promise<Response> {
       .from("market_seeds")
       .select("id,market_id,incident_type,city,threshold,window_start,window_end")
       .is("resolved_at", null)
-      .lt("window_end", new Date().toISOString())
+      .lt("window_end", new Date(Date.now() - LATE_DATA_DELAY_MS).toISOString())
       .not("market_id", "is", null)
       .order("window_end", { ascending: true })
       .limit(max);
@@ -39,71 +41,47 @@ async function handleResolveAdmin(req: Request): Promise<Response> {
       return Response.json({ ok: false, error: fetchError.message }, { status: 500 });
     }
 
-    const seeds = (pendingSeeds ?? []) as MarketSeedRow[];
-    let attempted = 0;
-    let resolved = 0;
-    let alreadyResolved = 0;
-    const errors: string[] = [];
-    const now = new Date().toISOString();
+    const seeds = ((pendingSeeds ?? []) as MarketSeedRow[]).map((s) => ({
+      id: s.id,
+      marketId: s.market_id,
+      incidentType: s.incident_type,
+      city: s.city,
+      threshold: s.threshold,
+      windowStartMs: Date.parse(s.window_start),
+      windowEndMs: Date.parse(s.window_end),
+    }));
 
-    for (const seed of seeds) {
-      attempted++;
-
-      const windowStart = new Date(seed.window_start);
-      const windowEnd = new Date(seed.window_end);
-      const startDate = windowStart.toISOString().slice(0, 10);
-      const endDate = windowEnd.toISOString().slice(0, 10);
-
-      const { data: countsData, error: countsError } = await supabaseAdmin.rpc(
-        "get_daily_incident_counts",
-        {
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_city: seed.city || null,
-          p_type: seed.incident_type || null,
+    const result = await resolveSeeds(
+      {
+        async countIncidents(seed) {
+          const { data, error } = await supabaseAdmin.rpc("count_window_incidents_v1", {
+            p_start_ms: seed.windowStartMs,
+            p_end_ms: seed.windowEndMs,
+            p_type: seed.incidentType,
+            p_city: seed.city,
+          });
+          if (error) throw new Error(error.message);
+          return Number(data);
         },
-      );
-
-      let actualCount = 0;
-      if (countsError) {
-        console.error(`[resolve-admin] get_daily_incident_counts error for seed=${seed.id}`, countsError);
-      } else {
-        const rows = (countsData ?? []) as Array<{ count: number }>;
-        actualCount = rows.reduce((sum, r) => sum + (r.count ?? 0), 0);
-      }
-
-      const outcome = actualCount >= seed.threshold ? "YES" : "NO";
-
-      const { error: resolveError } = await supabaseAdmin.rpc(
-        "resolve_parimutuel_admin_v1",
-        {
-          p_market_id: seed.market_id,
-          p_outcome: outcome,
+        async resolveMarket(marketId, outcome) {
+          const { error } = await supabaseAdmin.rpc("resolve_parimutuel_admin_v1", {
+            p_market_id: marketId,
+            p_outcome: outcome,
+          });
+          if (error) throw new Error(error.message);
         },
-      );
+        async markResolved(seedId, actualCount) {
+          const { error } = await supabaseAdmin
+            .from("market_seeds")
+            .update({ resolved_at: new Date().toISOString(), actual_count: actualCount })
+            .eq("id", seedId);
+          if (error) throw new Error(error.message);
+        },
+      },
+      seeds,
+    );
 
-      const isAlreadyResolved =
-        resolveError?.message?.includes("market_already_resolved") ?? false;
-
-      if (resolveError && !isAlreadyResolved) {
-        errors.push(`seed=${seed.id}: ${resolveError.message}`);
-      } else if (isAlreadyResolved) {
-        alreadyResolved++;
-      } else {
-        resolved++;
-      }
-
-      const { error: updateError } = await supabaseAdmin
-        .from("market_seeds")
-        .update({ resolved_at: now, actual_count: actualCount })
-        .eq("id", seed.id);
-
-      if (updateError) {
-        errors.push(`seed=${seed.id} update: ${updateError.message}`);
-      }
-    }
-
-    return Response.json({ ok: true, attempted, resolved, alreadyResolved, errors });
+    return Response.json({ ok: true, ...result });
   } catch (e) {
     return httpErrorResponse(e);
   }

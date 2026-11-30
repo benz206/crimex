@@ -51,10 +51,11 @@ async function handleSeed(req: Request): Promise<Response> {
         threshold: seed.threshold,
         city: seed.city || undefined,
         incidentType: seed.incident_type || undefined,
+        windowStartMs: Date.parse(seed.window_start),
+        windowEndMs: Date.parse(seed.window_end),
       });
-      const baseline = seed.predicted_count != null ? Math.round(seed.predicted_count) : seed.threshold;
       const description = buildMarketDescription({
-        baseline,
+        expected: seed.predicted_count ?? seed.threshold,
         threshold: seed.threshold,
         city: seed.city || undefined,
         incidentType: seed.incident_type || undefined,
@@ -67,7 +68,7 @@ async function handleSeed(req: Request): Promise<Response> {
           p_description: description,
           p_market_type: "parimutuel",
           p_open_time: now,
-          p_close_time: seed.window_end,
+          p_close_time: seed.window_start,
           p_metadata: {},
         },
       );

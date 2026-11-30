@@ -25,6 +25,12 @@ export function forecastWindowsStartingAt(nowMs: number): ForecastWindow[] {
   return windows;
 }
 
+export function leadWindowIssuedAt(nowMs: number): ForecastWindow | null {
+  const hourStartMs = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+  if (Number(torontoHour.format(new Date(hourStartMs))) % 24 !== 12) return null;
+  return window(hourStartMs + 12 * HOUR_MS, 24);
+}
+
 export function adHocWindow(nowMs: number, horizonHours: number): ForecastWindow {
   return window(nowMs, horizonHours);
 }

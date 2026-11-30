@@ -10,6 +10,7 @@ import type {
   PredictInput,
   PredictOutput,
   ModelStateSnapshot,
+  TriggerType,
 } from "../domain/types";
 
 export type CreateRunInput = {
@@ -17,7 +18,7 @@ export type CreateRunInput = {
   horizonHours: number;
   windowStartMs: number;
   windowEndMs: number;
-  triggeredBy: "cron" | "manual";
+  triggeredBy: TriggerType;
   createdBy: string | null;
   modelVersionId?: string | null;
 };
@@ -87,7 +88,7 @@ export interface PredictionRepo {
   insertPredictions(runId: string, predictions: NewPrediction[]): Promise<void>;
   updateActuals(runId: string, actuals: ActualUpdate[]): Promise<void>;
   getRun(id: string): Promise<PredictionRun | null>;
-  findCronRun(modelId: string, horizonHours: number, windowStartMs: number): Promise<PredictionRun | null>;
+  findRun(modelId: string, horizonHours: number, windowStartMs: number, triggeredBy: TriggerType): Promise<PredictionRun | null>;
   listRuns(filters?: RunFilters): Promise<PredictionRun[]>;
   getPredictions(runId: string): Promise<Prediction[]>;
   getRunPredictionStats(): Promise<RunPredictionStats[]>;

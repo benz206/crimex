@@ -73,6 +73,7 @@ export async function runPrediction(
     rawIncidents: ActualIncident[];
     triggeredBy: TriggerType;
     createdBy: string | null;
+    issuedAtMs?: number;
   },
 ) {
   const { horizonHours, windowStartMs, windowEndMs } = input.window;
@@ -117,6 +118,7 @@ export async function runPrediction(
       horizonHours,
       windowStartMs,
       windowEndMs,
+      issuedAtMs: input.issuedAtMs,
       rawIncidents: input.rawIncidents,
       state,
     });

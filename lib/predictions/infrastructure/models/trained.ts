@@ -136,17 +136,17 @@ function torontoCalendar(ms: number) {
 
 export type CountFeatures = { c4w: number; c8w: number; c24h: number; c7d: number };
 
-export function countFeatures(incidentTimesMs: number[], anchorMs: number): CountFeatures {
+export function countFeatures(incidentTimesMs: number[], anchorMs: number, cutoffMs = anchorMs): CountFeatures {
   const anchor = torontoCalendar(anchorMs);
   const counts: CountFeatures = { c4w: 0, c8w: 0, c24h: 0, c7d: 0 };
   for (const t of incidentTimesMs) {
-    if (t >= anchorMs || t < anchorMs - 8 * WEEK_MS) continue;
-    if (t >= anchorMs - DAY_MS) counts.c24h++;
-    if (t >= anchorMs - 7 * DAY_MS) counts.c7d++;
+    if (t >= cutoffMs || t < cutoffMs - 8 * WEEK_MS) continue;
+    if (t >= cutoffMs - DAY_MS) counts.c24h++;
+    if (t >= cutoffMs - 7 * DAY_MS) counts.c7d++;
     const local = torontoCalendar(t);
     if (local.dow !== anchor.dow || local.hour !== anchor.hour) continue;
     counts.c8w++;
-    if (t >= anchorMs - 4 * WEEK_MS) counts.c4w++;
+    if (t >= cutoffMs - 4 * WEEK_MS) counts.c4w++;
   }
   return counts;
 }
@@ -236,7 +236,7 @@ export class TrainedModel implements PredictionModelPort {
       if (!(g.incidentType in snapshot.categorical.incident_type)) continue;
       if (!(g.city in snapshot.categorical.city)) continue;
 
-      const counts = countFeatures(g.timesMs, input.windowStartMs);
+      const counts = countFeatures(g.timesMs, input.windowStartMs, input.issuedAtMs);
       const features = buildFeatureVector(
         snapshot,
         g.incidentType,

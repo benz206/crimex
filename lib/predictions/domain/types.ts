@@ -1,5 +1,5 @@
 export type RunStatus = "pending" | "running" | "completed" | "failed";
-export type TriggerType = "cron" | "manual";
+export type TriggerType = "cron" | "manual" | "lead";
 
 export type ModelMeta = {
   id: string;
@@ -85,6 +85,7 @@ export type PredictInput = {
   horizonHours: number;
   windowStartMs: number;
   windowEndMs: number;
+  issuedAtMs?: number;
   rawIncidents: ActualIncident[];
   state: ModelState | null;
 };
