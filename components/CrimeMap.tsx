@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import maplibregl, {
+import * as maplibregl from "maplibre-gl";
+import {
   type ExpressionSpecification,
   type Map,
   type MapLayerMouseEvent,
@@ -43,6 +44,10 @@ import { HeatmapSettingsPanel } from "@/components/HeatmapSettingsPanel";
 import { IncidentPopupContent } from "@/components/IncidentPopupContent";
 import { SearchPopupContent } from "@/components/SearchPopupContent";
 import { MapOverlayControls } from "@/components/MapOverlayControls";
+
+maplibregl.setWorkerUrl(
+  new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString(),
+);
 
 type Props = {
   styleId?: MapTilerStyleId;

@@ -15,7 +15,7 @@ test.describe("Home page — crime map", () => {
     });
 
     await page.goto("/", { timeout: 30_000 });
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByText(/\d+ of \d+ in view/)).toBeVisible({ timeout: 15_000 });
 
     expect(errors).toHaveLength(0);
   });
@@ -87,7 +87,7 @@ test.describe("Home page — crime map", () => {
 
   test("sidebar shows incident tab and count", async ({ page }) => {
     await page.goto("/", { timeout: 30_000 });
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByText(/\d+ of \d+ in view/)).toBeVisible({ timeout: 15_000 });
 
     // The right panel has tab buttons "Incidents" and "Predictions"
     // Use role="button" and exact text to avoid strict-mode violations
