@@ -156,6 +156,76 @@ function popupWithReact(popup: maplibregl.Popup, node: ReactNode) {
 
 const PREDICTIONS_ERROR_MESSAGE = "We couldn't load the forecast. Try again in a moment.";
 
+type PredictionRun = PredictionData["run"];
+
+type PredictionRow = {
+  id: string;
+  runId: string;
+  lat: number | null;
+  lng: number | null;
+  incidentType: string;
+  city: string | null;
+  predictedCount: number;
+  actualCount: number | null;
+  confidence: number | null;
+  score: number | null;
+  evaluatedAtMs: number | null;
+  createdAtMs: number;
+};
+
+type PredictionsResult =
+  | { status: "runs-failed"; message: string }
+  | { status: "no-runs" }
+  | {
+      status: "detail-failed";
+      runs: PredictionRun[];
+      targetRun: PredictionRun;
+      message: string;
+    }
+  | {
+      status: "loaded";
+      runs: PredictionRun[];
+      targetRun: PredictionRun;
+      predictions: PredictionRow[];
+    };
+
+async function fetchPredictions(
+  getSelectedRunId: () => string | null,
+  signal?: AbortSignal,
+): Promise<PredictionsResult> {
+  const runsRes = await fetchJson<{ runs?: unknown }>(
+    "/api/predictions",
+    { cache: "no-store", signal },
+    PREDICTIONS_ERROR_MESSAGE,
+  );
+  if (!runsRes.ok) return { status: "runs-failed", message: runsRes.message };
+  const runs = (runsRes.data.runs ?? []) as PredictionRun[];
+  const selectedRunId = getSelectedRunId();
+  const targetRun = runs.find((r) => r.id === selectedRunId) ?? runs[0];
+  if (!targetRun) return { status: "no-runs" };
+  const detailRes = await fetchJson<{ predictions?: unknown }>(
+    `/api/predictions/${targetRun.id}`,
+    { cache: "no-store", signal },
+    PREDICTIONS_ERROR_MESSAGE,
+  );
+  if (!detailRes.ok) {
+    return {
+      status: "detail-failed",
+      runs,
+      targetRun,
+      message: detailRes.message,
+    };
+  }
+  const predictions = (detailRes.data.predictions ?? []) as PredictionRow[];
+  return { status: "loaded", runs, targetRun, predictions };
+}
+
+const makeDefaultFilters = (): IncidentFilters => {
+  const endMs = Date.now();
+  const startMs = endMs - 30 * 24 * 60 * 60 * 1000;
+  return { startMs, endMs, timePreset: "1m", hideRoadTests: true };
+};
+
 const INCIDENTS_ERROR_MESSAGE =
   "We couldn't load incidents from Halton police. Check your connection and try again.";
 
@@ -268,13 +338,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pulseRafRef = useRef<number | null>(null);
-  const makeDefaultFilters = (): IncidentFilters => {
-    const endMs = Date.now();
-    const startMs = endMs - 30 * 24 * 60 * 60 * 1000;
-    return { startMs, endMs, timePreset: "1m", hideRoadTests: true };
-  };
-  const filtersRef = useRef<IncidentFilters>(makeDefaultFilters());
   const [loadingCount, setLoadingCount] = useState(0);
+  const [loadedStyleUrl, setLoadedStyleUrl] = useState<string | null>(null);
   const [incidentError, setIncidentError] = useState<string | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
@@ -286,25 +351,10 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const predictionsDataRef = useRef<GeoJSON.FeatureCollection | null>(null);
   const [predictionData, setPredictionData] = useState<PredictionData | null>(null);
   const [predictionLoadCount, setPredictionLoadCount] = useState(0);
-  const predictionLoading = predictionLoadCount > 0;
+  const [initialPredictionsLoaded, setInitialPredictionsLoaded] = useState(false);
+  const predictionLoading = predictionLoadCount > 0 || !initialPredictionsLoaded;
   const [predictionError, setPredictionError] = useState<string | null>(null);
-  const [predictionRuns, setPredictionRuns] = useState<
-    Array<{
-      id: string;
-      shortId: string;
-      runName: string;
-      modelId: string;
-      status: "pending" | "running" | "completed" | "failed";
-      horizonHours: number;
-      windowStartMs: number;
-      windowEndMs: number;
-      triggeredBy: "cron" | "manual";
-      startedAtMs: number | null;
-      completedAtMs: number | null;
-      errorMessage: string | null;
-      createdAtMs: number;
-    }>
-  >([]);
+  const [predictionRuns, setPredictionRuns] = useState<PredictionRun[]>([]);
   const [selectedPredictionRunId, setSelectedPredictionRunId] = useState<string | null>(null);
   const selectedPredictionRunIdRef = useRef<string | null>(null);
   const [selectedPredictionId, setSelectedPredictionId] = useState<string | null>(null);
@@ -320,9 +370,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const [activeHelpOpen, setActiveHelpOpen] = useState(false);
   const [currentStyleId, setCurrentStyleId] =
     useState<MapTilerStyleId>(styleId);
-  const [filters, setFilters] = useState<IncidentFilters>(
-    () => filtersRef.current,
-  );
+  const [filters, setFilters] = useState<IncidentFilters>(makeDefaultFilters);
+  const filtersRef = useRef<IncidentFilters>(filters);
   const [incidents, setIncidents] = useState<IncidentFeatureCollection>({
     type: "FeatureCollection",
     features: [],
@@ -334,7 +383,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     return mapTilerStyleUrl(currentStyleId, maptilerKey);
   }, [maptilerKey, currentStyleId]);
 
-  const isLoading = loadingCount > 0;
+  const mapLoading = styleUrl !== "" && loadedStyleUrl !== styleUrl;
+  const isLoading = loadingCount > 0 || mapLoading;
   const startLoading = () => setLoadingCount((c) => c + 1);
   const stopLoading = () => setLoadingCount((c) => Math.max(0, c - 1));
   const isAbortError = (e: unknown) =>
@@ -357,13 +407,6 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     if (!styleUrl) return;
 
     let visibilityHandler: (() => void) | null = null;
-    startLoading();
-    let didStop = false;
-    const stopOnce = () => {
-      if (didStop) return;
-      didStop = true;
-      stopLoading();
-    };
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: styleUrl,
@@ -463,7 +506,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     };
 
     map.on("load", () => {
-      stopOnce();
+      setLoadedStyleUrl(styleUrl);
       void ensureLucideImages(map);
       const beforeLabels = findLabelAnchorLayerId(map);
       map.addSource("incidents", {
@@ -903,7 +946,6 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     map.on("moveend", onMoveEnd);
 
     return () => {
-      stopOnce();
       if (visibilityHandler) document.removeEventListener("visibilitychange", visibilityHandler);
       abortRef.current?.abort();
       abortRef.current = null;
@@ -1044,105 +1086,83 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     };
   }, [heatmapSettings, styleUrl]);
 
-  const loadPredictions = useCallback(async (signal?: AbortSignal) => {
-    setPredictionLoadCount((c) => c + 1);
-    try {
-      const runsRes = await fetchJson<{ runs?: unknown }>(
-        "/api/predictions",
-        { cache: "no-store", signal },
-        PREDICTIONS_ERROR_MESSAGE,
-      );
-      if (!runsRes.ok) {
-        setPredictionError(runsRes.message);
+  const applyPredictions = useCallback((result: PredictionsResult) => {
+    switch (result.status) {
+      case "runs-failed":
+        setPredictionError(result.message);
         return;
-      }
-      const runs = (runsRes.data.runs ?? []) as Array<{
-        id: string;
-        shortId: string;
-        runName: string;
-        modelId: string;
-        status: "pending" | "running" | "completed" | "failed";
-        horizonHours: number;
-        windowStartMs: number;
-        windowEndMs: number;
-        triggeredBy: "cron" | "manual";
-        startedAtMs: number | null;
-        completedAtMs: number | null;
-        errorMessage: string | null;
-        createdAtMs: number;
-      }>;
-      setPredictionRuns(runs);
-      setPredictionError(null);
-      if (runs.length === 0) {
+      case "no-runs":
+        setPredictionRuns([]);
+        setPredictionError(null);
         setPredictionData(null);
         setSelectedPredictionRunId(null);
         return;
-      }
-      const currentRunId = selectedPredictionRunIdRef.current;
-      const targetRunId =
-        currentRunId && runs.some((r) => r.id === currentRunId)
-          ? currentRunId
-          : runs[0]!.id;
-      if (targetRunId !== currentRunId) setSelectedPredictionRunId(targetRunId);
-      const targetRun = runs.find((r) => r.id === targetRunId) ?? runs[0]!;
-      const detailRes = await fetchJson<{ predictions?: unknown }>(
-        `/api/predictions/${targetRun.id}`,
-        { cache: "no-store", signal },
-        PREDICTIONS_ERROR_MESSAGE,
-      );
-      if (!detailRes.ok) {
-        setPredictionError(detailRes.message);
+      case "detail-failed":
+        setPredictionRuns(result.runs);
+        setSelectedPredictionRunId(result.targetRun.id);
+        setPredictionError(result.message);
         return;
-      }
-      const predictions = (detailRes.data.predictions ?? []) as Array<{
-        id: string; runId: string;
-        lat: number | null; lng: number | null;
-        incidentType: string; city: string | null;
-        predictedCount: number; actualCount: number | null;
-        confidence: number | null; score: number | null;
-        evaluatedAtMs: number | null; createdAtMs: number;
-      }>;
-      const features = predictions
-        .filter((p) => p.lat != null && p.lng != null)
-        .map((p) => {
-          const success = p.score != null ? p.score >= 0.5 : null;
-          return {
-            type: "Feature" as const,
-            geometry: { type: "Point" as const, coordinates: [p.lng!, p.lat!] },
-            properties: {
-              incidentType: p.incidentType,
-              city: p.city,
-              predictedCount: p.predictedCount,
-              confidence: p.confidence ?? 0,
-              score: p.score,
-              success,
-            },
-          };
-        });
-      const fc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features };
-      predictionsDataRef.current = fc;
-      setPredictionData({ run: targetRun, predictions });
-      setSelectedPredictionId((prev) =>
-        prev && predictions.some((p) => p.id === prev) ? prev : null,
-      );
-      const m = mapRef.current;
-      if (m && m.isStyleLoaded() && m.getSource("predictions")) {
-        (m.getSource("predictions") as maplibregl.GeoJSONSource).setData(fc);
-      }
-    } catch {
-    } finally {
-      setPredictionLoadCount((c) => Math.max(0, c - 1));
+      case "loaded":
+        break;
+    }
+    const { runs, targetRun, predictions } = result;
+    setPredictionRuns(runs);
+    setPredictionError(null);
+    setSelectedPredictionRunId(targetRun.id);
+    const features = predictions
+      .filter((p) => p.lat != null && p.lng != null)
+      .map((p) => {
+        const success = p.score != null ? p.score >= 0.5 : null;
+        return {
+          type: "Feature" as const,
+          geometry: { type: "Point" as const, coordinates: [p.lng!, p.lat!] },
+          properties: {
+            incidentType: p.incidentType,
+            city: p.city,
+            predictedCount: p.predictedCount,
+            confidence: p.confidence ?? 0,
+            score: p.score,
+            success,
+          },
+        };
+      });
+    const fc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features };
+    predictionsDataRef.current = fc;
+    setPredictionData({ run: targetRun, predictions });
+    setSelectedPredictionId((prev) =>
+      prev && predictions.some((p) => p.id === prev) ? prev : null,
+    );
+    const m = mapRef.current;
+    if (m && m.isStyleLoaded() && m.getSource("predictions")) {
+      (m.getSource("predictions") as maplibregl.GeoJSONSource).setData(fc);
     }
   }, []);
 
+  const requestPredictions = useCallback(
+    (signal?: AbortSignal) =>
+      fetchPredictions(() => selectedPredictionRunIdRef.current, signal)
+        .then(applyPredictions)
+        .catch(() => {}),
+    [applyPredictions],
+  );
+
+  const loadPredictions = useCallback(() => {
+    setPredictionLoadCount((c) => c + 1);
+    void requestPredictions().finally(() =>
+      setPredictionLoadCount((c) => Math.max(0, c - 1)),
+    );
+  }, [requestPredictions]);
+
   useEffect(() => {
     const ac = new AbortController();
-    void loadPredictions(ac.signal);
+    void requestPredictions(ac.signal).finally(() => {
+      if (!ac.signal.aborted) setInitialPredictionsLoaded(true);
+    });
     return () => ac.abort();
-  }, [loadPredictions]);
+  }, [requestPredictions]);
 
   const refreshPredictions = useCallback(() => {
-    void loadPredictions();
+    loadPredictions();
   }, [loadPredictions]);
 
   const retryIncidents = useCallback(() => {
@@ -1152,7 +1172,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const handleRunId = useCallback((id: string) => {
     setSelectedPredictionRunId(id);
     selectedPredictionRunIdRef.current = id;
-    void loadPredictions();
+    loadPredictions();
   }, [loadPredictions]);
 
   const flyToPrediction = useCallback(

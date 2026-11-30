@@ -14,7 +14,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
-    "types": ["bun"],
+    "types": ["bun", "geojson"],
     "incremental": true,
     "plugins": [
       {
