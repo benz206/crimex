@@ -114,7 +114,7 @@ export function assertAdmin(user: { email: string | null; emailConfirmed: boolea
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
   if (!user.emailConfirmed || !user.email || !allowList.includes(user.email.toLowerCase())) {
-    throw new AppError("UNAUTHORIZED", "Admin access required");
+    throw new AppError("FORBIDDEN", "Admin access required");
   }
 }
 

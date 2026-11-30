@@ -156,4 +156,15 @@ describe("assertAdmin", () => {
     expect(() => assertAdmin({ email: "someone@example.com", emailConfirmed: true })).toThrow(AppError);
     expect(() => assertAdmin({ email: null, emailConfirmed: true })).toThrow(AppError);
   });
+
+  test("rejects a signed-in non-admin with 403", () => {
+    process.env.ADMIN_EMAILS = "admin@example.com";
+    let thrown: unknown;
+    try {
+      assertAdmin({ email: "someone@example.com", emailConfirmed: true });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(httpErrorResponse(thrown).status).toBe(403);
+  });
 });
