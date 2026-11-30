@@ -1,0 +1,12 @@
+create index if not exists ledger_entries_market_id_idx on public.ledger_entries (market_id);
+create index if not exists ledger_entries_order_id_idx on public.ledger_entries (order_id);
+create index if not exists ledger_entries_trade_id_idx on public.ledger_entries (trade_id);
+create index if not exists market_seeds_market_id_idx on public.market_seeds (market_id);
+create index if not exists orders_user_id_idx on public.orders (user_id);
+create index if not exists positions_market_id_idx on public.positions (market_id);
+create index if not exists prediction_check_jobs_active_run_id_idx on public.prediction_check_jobs (active_run_id);
+create index if not exists prediction_check_jobs_last_consolidated_run_id_idx on public.prediction_check_jobs (last_consolidated_run_id);
+create index if not exists prediction_model_snapshots_run_id_idx on public.prediction_model_snapshots (run_id);
+create index if not exists trades_market_created_idx on public.trades (market_id, created_at desc);
+create index if not exists trades_maker_order_id_idx on public.trades (maker_order_id);
+create index if not exists trades_taker_order_id_idx on public.trades (taker_order_id);
