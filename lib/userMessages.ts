@@ -12,7 +12,7 @@ const MESSAGES: Record<string, string> = {
   DAILY_FUND_CAP_EXCEEDED: "You've hit today's limit for adding play money. Try again tomorrow.",
   AMOUNT_EXCEEDS_PER_CALL_CAP: "That's more play money than you can add at once. Try a smaller amount.",
   INVALID_AMOUNT: "Enter an amount greater than zero.",
-  INVALID_PRICE: "Price per share must be between 0 and 100 cents.",
+  INVALID_PRICE: "Price per share must be between 1 and 99 cents.",
   INVALID_QTY: "Number of shares must be at least 1.",
   INVALID_OUTCOME: "Choose YES or NO.",
   INVALID_SIDE: "Choose whether to buy or sell.",

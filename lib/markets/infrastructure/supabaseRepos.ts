@@ -187,18 +187,20 @@ export class SupabaseMarketRepo implements MarketRepo {
     };
   }
 
-  async resolve(marketId: string, resolvedOutcome: Outcome, _resolvedBy: string) {
+  async resolve(marketId: string, resolvedOutcome: Outcome, resolvedBy: string) {
     const { error } = await this.sb.rpc("resolve_market_admin_v1", {
       p_market_id: marketId,
       p_outcome: resolvedOutcome,
+      p_resolved_by: resolvedBy,
     });
     if (error) throw mapRpcError(error);
   }
 
-  async resolveParimutuel(marketId: string, resolvedOutcome: Outcome, _resolvedBy: string) {
+  async resolveParimutuel(marketId: string, resolvedOutcome: Outcome, resolvedBy: string) {
     const { error } = await this.sb.rpc("resolve_parimutuel_admin_v1", {
       p_market_id: marketId,
       p_outcome: resolvedOutcome,
+      p_resolved_by: resolvedBy,
     });
     if (error) throw mapRpcError(error);
   }

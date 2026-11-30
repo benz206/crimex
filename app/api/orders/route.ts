@@ -19,7 +19,7 @@ export async function POST(req: Request) {
         marketId: requireUuid(b.marketId, "marketId"),
         outcome: b.outcome as "YES" | "NO",
         side: b.side as "buy" | "sell",
-        priceCents: requireInt(b.priceCents, 0, 100, "INVALID_PRICE"),
+        priceCents: requireInt(b.priceCents, 1, 99, "INVALID_PRICE"),
         qty: requireInt(b.qty, 1, MAX_ORDER_QTY, "INVALID_QTY"),
       },
     );

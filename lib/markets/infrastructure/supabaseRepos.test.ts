@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SupabaseMarketRepo, SupabaseWalletRepo } from "./supabaseRepos";
-import { AppError, ForbiddenError, InsufficientFundsError, MarketAlreadyResolvedError } from "../application/errors";
+import { SupabaseMarketRepo, SupabaseTradingRepo, SupabaseWalletRepo } from "./supabaseRepos";
+import { AppError, ForbiddenError, InsufficientFundsError, InvalidMarketTypeError, MarketAlreadyResolvedError } from "../application/errors";
 import { RateLimitedError } from "@/lib/errors";
 import { httpErrorResponse } from "@/lib/http";
 
@@ -36,6 +36,12 @@ describe("Supabase RPC error mapping", () => {
       expect(err).toBeInstanceOf(AppError);
       expect((err as AppError).code).toBe(code);
     }
+  });
+
+  test("maps an order on a parimutuel market to InvalidMarketTypeError", async () => {
+    const repo = new SupabaseTradingRepo(clientReturningRpcError({ message: "invalid_market_type", code: "P0001" }));
+    const input = { marketId: "m1", outcome: "YES" as const, side: "buy" as const, priceCents: 50, qty: 1 };
+    await expect(repo.placeOrder("user", input)).rejects.toBeInstanceOf(InvalidMarketTypeError);
   });
 
   test("maps forbidden to ForbiddenError", async () => {
@@ -104,13 +110,13 @@ describe("SupabaseMarketRepo resolution", () => {
   test("resolves order-book markets through the admin RPC", async () => {
     const { sb, calls } = recordingClient();
     await new SupabaseMarketRepo(sb).resolve("m1", "YES", "admin");
-    expect(calls).toEqual([{ fn: "resolve_market_admin_v1", args: { p_market_id: "m1", p_outcome: "YES" } }]);
+    expect(calls).toEqual([{ fn: "resolve_market_admin_v1", args: { p_market_id: "m1", p_outcome: "YES", p_resolved_by: "admin" } }]);
   });
 
   test("resolves parimutuel markets through the admin RPC", async () => {
     const { sb, calls } = recordingClient();
     await new SupabaseMarketRepo(sb).resolveParimutuel("m1", "NO", "admin");
-    expect(calls).toEqual([{ fn: "resolve_parimutuel_admin_v1", args: { p_market_id: "m1", p_outcome: "NO" } }]);
+    expect(calls).toEqual([{ fn: "resolve_parimutuel_admin_v1", args: { p_market_id: "m1", p_outcome: "NO", p_resolved_by: "admin" } }]);
   });
 
   test("maps a second resolution to MarketAlreadyResolvedError", async () => {
