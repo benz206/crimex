@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
-import { CircleHelp, CircleUserRound, RotateCcw } from "lucide-react";
+import { CircleHelp, RotateCcw } from "lucide-react";
 import type { IncidentFilters } from "@/lib/types";
+import { Notice } from "@/components/Notice";
 
 const INCIDENT_ABBREVIATION_LEGEND: Array<{ abbr: string; meaning: string }> = [
   { abbr: "MVC", meaning: "Motor Vehicle Collision" },
@@ -25,6 +25,9 @@ export type MapOverlayControlsProps = {
   // reset-confirm modal + trigger
   filterResetConfirmOpen: boolean;
   setFilterResetConfirmOpen: (v: boolean) => void;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
 };
 
 export function MapOverlayControls({
@@ -41,42 +44,45 @@ export function MapOverlayControls({
   setFilters,
   filterResetConfirmOpen,
   setFilterResetConfirmOpen,
+  loading,
+  error,
+  onRetry,
 }: MapOverlayControlsProps) {
   return (
     <>
-      {/* Bottom-right reset + profile buttons (desktop only) */}
-      <div className="pointer-events-none fixed right-3 bottom-3 z-40 hidden md:block">
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            className="ui-btn inline-flex min-h-10 min-w-10 items-center justify-center p-0"
-            aria-label="Reset filters"
-            onClick={() => setFilterResetConfirmOpen(true)}
+      {/* Active-settings chip bar */}
+      <div className="pointer-events-none fixed top-[66px] right-3 left-3 z-40 flex flex-col-reverse items-start gap-2 md:top-auto md:right-auto md:bottom-3 md:flex-col">
+        {error && (
+          <Notice
+            tone="error"
+            onRetry={loading ? undefined : onRetry}
+            className="pointer-events-auto w-full bg-(--surface) md:hidden"
           >
-            <RotateCcw size={14} />
-          </button>
-          <Link
-            href="/profile"
-            className="ui-btn inline-flex min-h-10 min-w-10 items-center justify-center p-0"
-            aria-label="Profile"
-          >
-            <CircleUserRound size={14} />
-          </Link>
-        </div>
+            {error}
+          </Notice>
+        )}
 
         {/* Reset-confirm modal */}
         {filterResetConfirmOpen && (
-          <div className="ui-panel absolute right-0 bottom-12 w-[280px] max-h-[90dvh] overflow-y-auto p-3">
-            <div className="text-[13px] font-semibold text-white/90">
+          <div
+            role="dialog"
+            aria-labelledby="reset-filters-title"
+            className="ui-panel pointer-events-auto w-[280px] max-w-full p-3"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setFilterResetConfirmOpen(false);
+            }}
+          >
+            <div id="reset-filters-title" className="text-[13px] font-semibold text-white/90">
               Reset filters?
             </div>
             <div className="mt-1 text-[11px] leading-4 text-white/60">
-              This resets map filters to the default 1 month range.
+              Goes back to the last month and clears the municipality and type filters.
             </div>
             <div className="mt-3 flex items-center justify-end gap-2">
               <button
                 type="button"
                 className="ui-btn h-8 px-2.5 text-[11px]"
+                autoFocus
                 onClick={() => setFilterResetConfirmOpen(false)}
               >
                 Cancel
@@ -101,36 +107,9 @@ export function MapOverlayControls({
             </div>
           </div>
         )}
-      </div>
 
-      {/* Active-settings chip bar */}
-      <div className="pointer-events-none fixed left-2 bottom-2 z-40 sm:left-3 sm:bottom-3">
-        <div
-          className="ui-panel pointer-events-auto inline-flex max-w-[calc(100vw-1rem)] flex-col gap-1.5 px-2 py-1.5 cursor-pointer sm:max-w-[440px] sm:gap-2 sm:px-3 sm:py-2"
-          role="button"
-          tabIndex={0}
-          onClick={() => setActiveHelpOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") setActiveHelpOpen(true);
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="hidden text-[11px] font-semibold uppercase tracking-wide text-white/60 sm:block">
-              Active
-            </div>
-            <button
-              type="button"
-              className="rounded-md p-1 min-h-10 min-w-10 flex items-center justify-center text-white/65 hover:bg-white/10 hover:text-white/85"
-              aria-label="What do these toggles do?"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveHelpOpen(true);
-              }}
-            >
-              <CircleHelp size={16} />
-            </button>
-          </div>
-          <div className="flex max-w-full flex-nowrap gap-2 overflow-x-auto">
+        <div className="ui-panel pointer-events-auto flex max-w-full items-center gap-1 py-1 pr-1 pl-2 md:max-w-[min(560px,calc(100vw-376px))] lg:max-w-[min(560px,calc(100vw-436px))]">
+          <div className="flex min-w-0 flex-nowrap gap-2 overflow-x-auto">
             <button
               type="button"
               className={
@@ -140,10 +119,7 @@ export function MapOverlayControls({
                   : "bg-white/5 text-white/55 hover:bg-white/10")
               }
               aria-pressed={predictionsEnabled}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPredictionsEnabled((v) => !v);
-              }}
+              onClick={() => setPredictionsEnabled((v) => !v)}
             >
               <span
                 className={
@@ -155,7 +131,7 @@ export function MapOverlayControls({
               >
                 {predictionsEnabled ? "✓" : ""}
               </span>
-              <span>Predictions</span>
+              <span>Forecast</span>
             </button>
 
             <button
@@ -170,10 +146,7 @@ export function MapOverlayControls({
               }
               disabled={heatmapEnabled}
               aria-pressed={groupingEnabled}
-              onClick={(e) => {
-                e.stopPropagation();
-                setGroupingEnabled((v) => !v);
-              }}
+              onClick={() => setGroupingEnabled((v) => !v)}
             >
               <span
                 className={
@@ -197,10 +170,7 @@ export function MapOverlayControls({
                   : "bg-white/5 text-white/55 hover:bg-white/10")
               }
               aria-pressed={useIcons}
-              onClick={(e) => {
-                e.stopPropagation();
-                setUseIcons((v) => !v);
-              }}
+              onClick={() => setUseIcons((v) => !v)}
             >
               <span
                 className={
@@ -224,10 +194,7 @@ export function MapOverlayControls({
                   : "bg-white/5 text-white/55 hover:bg-white/10")
               }
               aria-pressed={Boolean(filters.hideRoadTests)}
-              onClick={(e) => {
-                e.stopPropagation();
-                setFilters((f) => ({ ...f, hideRoadTests: !f.hideRoadTests }));
-              }}
+              onClick={() => setFilters((f) => ({ ...f, hideRoadTests: !f.hideRoadTests }))}
             >
               <span
                 className={
@@ -242,6 +209,33 @@ export function MapOverlayControls({
               <span>Hide Tests/Stats</span>
             </button>
           </div>
+          <span role="status" className="flex w-5 shrink-0 justify-center text-white/70">
+            {loading && (
+              <>
+                <span className="ui-spinner" />
+                <span className="sr-only">Updating incidents…</span>
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-white/65 hover:bg-white/10 hover:text-white/85"
+            aria-label="What do these toggles do?"
+            title="What do these toggles do?"
+            onClick={() => setActiveHelpOpen(true)}
+          >
+            <CircleHelp size={16} />
+          </button>
+          <button
+            type="button"
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-white/65 hover:bg-white/10 hover:text-white/85"
+            aria-label="Reset filters"
+            title="Reset filters"
+            aria-expanded={filterResetConfirmOpen}
+            onClick={() => setFilterResetConfirmOpen(!filterResetConfirmOpen)}
+          >
+            <RotateCcw size={16} />
+          </button>
         </div>
       </div>
 
@@ -250,23 +244,30 @@ export function MapOverlayControls({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 md:p-6"
           onClick={() => setActiveHelpOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setActiveHelpOpen(false);
+          }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-options-title"
             className="ui-panel w-full max-w-[620px] max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-white/90">
-                  Active Settings
-                </div>
+                <h2 id="map-options-title" className="text-sm font-semibold text-white/90">
+                  Map options
+                </h2>
                 <div className="mt-1 text-[11px] leading-4 text-white/60">
-                  Quick toggles that affect how incidents are shown.
+                  Quick toggles that change what the map shows.
                 </div>
               </div>
               <button
                 type="button"
                 className="ui-btn h-9 px-3 text-[13px]"
+                autoFocus
                 onClick={() => setActiveHelpOpen(false)}
               >
                 Close
@@ -275,6 +276,32 @@ export function MapOverlayControls({
             <div className="ui-divider mx-4" />
             <div className="p-4">
               <div className="flex flex-col gap-3">
+                <div className="ui-card">
+                  <div className="text-[13px] font-semibold text-white/90">
+                    Forecast
+                  </div>
+                  <div className="mt-1 text-[11px] leading-4 text-white/60">
+                    Shows the latest forecast as circles where our model expects
+                    incidents in the next few hours. Bigger circles mean more
+                    incidents expected. It&apos;s an estimate from past patterns,
+                    not a warning.
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] leading-4 text-white/70">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#facc15]" />
+                      Not checked yet
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#22c55e]" />
+                      Turned out close
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#ef4444]" />
+                      Turned out wrong
+                    </span>
+                  </div>
+                </div>
+
                 <div className="ui-card">
                   <div className="text-[13px] font-semibold text-white/90">
                     Grouping
@@ -290,8 +317,8 @@ export function MapOverlayControls({
                     Icons
                   </div>
                   <div className="mt-1 text-[11px] leading-4 text-white/60">
-                    Shows an icon in labels/popups to visually indicate the
-                    incident category.
+                    Shows a category icon on each incident dot and in its
+                    popup.
                   </div>
                 </div>
 
@@ -312,7 +339,7 @@ export function MapOverlayControls({
                   <div className="mt-1 text-[11px] leading-4 text-white/60">
                     Common abbreviations you may see in incident names:
                   </div>
-                  <div className="mt-2 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-[11px] leading-4 text-white/70">
+                  <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px] leading-4 text-white/70">
                     {INCIDENT_ABBREVIATION_LEGEND.map((x) => (
                       <div key={x.abbr} className="contents">
                         <div className="font-semibold text-white/85">

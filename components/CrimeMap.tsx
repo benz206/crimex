@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import maplibregl, {
+import * as maplibregl from "maplibre-gl";
+import {
   type ExpressionSpecification,
   type Map,
   type MapLayerMouseEvent,
@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   ShoppingBag,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -28,6 +29,7 @@ import {
   mapTilerStyleUrl,
 } from "@/lib/maptiler";
 import { fetchIncidents } from "@/lib/incidents";
+import { fetchJson } from "@/lib/fetchJson";
 import type {
   IncidentFeature,
   IncidentFeatureCollection,
@@ -42,6 +44,10 @@ import { HeatmapSettingsPanel } from "@/components/HeatmapSettingsPanel";
 import { IncidentPopupContent } from "@/components/IncidentPopupContent";
 import { SearchPopupContent } from "@/components/SearchPopupContent";
 import { MapOverlayControls } from "@/components/MapOverlayControls";
+
+maplibregl.setWorkerUrl(
+  new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString(),
+);
 
 type Props = {
   styleId?: MapTilerStyleId;
@@ -153,6 +159,81 @@ function popupWithReact(popup: maplibregl.Popup, node: ReactNode) {
   return popup;
 }
 
+const PREDICTIONS_ERROR_MESSAGE = "We couldn't load the forecast. Try again in a moment.";
+
+type PredictionRun = PredictionData["run"];
+
+type PredictionRow = {
+  id: string;
+  runId: string;
+  lat: number | null;
+  lng: number | null;
+  incidentType: string;
+  city: string | null;
+  predictedCount: number;
+  actualCount: number | null;
+  confidence: number | null;
+  score: number | null;
+  evaluatedAtMs: number | null;
+  createdAtMs: number;
+};
+
+type PredictionsResult =
+  | { status: "runs-failed"; message: string }
+  | { status: "no-runs" }
+  | {
+      status: "detail-failed";
+      runs: PredictionRun[];
+      targetRun: PredictionRun;
+      message: string;
+    }
+  | {
+      status: "loaded";
+      runs: PredictionRun[];
+      targetRun: PredictionRun;
+      predictions: PredictionRow[];
+    };
+
+async function fetchPredictions(
+  getSelectedRunId: () => string | null,
+  signal?: AbortSignal,
+): Promise<PredictionsResult> {
+  const runsRes = await fetchJson<{ runs?: unknown }>(
+    "/api/predictions",
+    { cache: "no-store", signal },
+    PREDICTIONS_ERROR_MESSAGE,
+  );
+  if (!runsRes.ok) return { status: "runs-failed", message: runsRes.message };
+  const runs = (runsRes.data.runs ?? []) as PredictionRun[];
+  const selectedRunId = getSelectedRunId();
+  const targetRun = runs.find((r) => r.id === selectedRunId) ?? runs[0];
+  if (!targetRun) return { status: "no-runs" };
+  const detailRes = await fetchJson<{ predictions?: unknown }>(
+    `/api/predictions/${targetRun.id}`,
+    { cache: "no-store", signal },
+    PREDICTIONS_ERROR_MESSAGE,
+  );
+  if (!detailRes.ok) {
+    return {
+      status: "detail-failed",
+      runs,
+      targetRun,
+      message: detailRes.message,
+    };
+  }
+  const predictions = (detailRes.data.predictions ?? []) as PredictionRow[];
+  return { status: "loaded", runs, targetRun, predictions };
+}
+
+const makeDefaultFilters = (): IncidentFilters => {
+  const endMs = Date.now();
+  const startMs = endMs - 30 * 24 * 60 * 60 * 1000;
+  return { startMs, endMs, timePreset: "1m", hideRoadTests: true };
+};
+
+const INCIDENTS_ERROR_MESSAGE =
+  "We couldn't load incidents from Halton police. Check your connection and try again.";
+
 const DEFAULT_HEATMAP_SETTINGS: HeatmapSettings = {
   radius0: 12,
   radius12: 46,
@@ -262,13 +343,9 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pulseRafRef = useRef<number | null>(null);
-  const makeDefaultFilters = (): IncidentFilters => {
-    const endMs = Date.now();
-    const startMs = endMs - 30 * 24 * 60 * 60 * 1000;
-    return { startMs, endMs, timePreset: "1m", hideRoadTests: true };
-  };
-  const filtersRef = useRef<IncidentFilters>(makeDefaultFilters());
   const [loadingCount, setLoadingCount] = useState(0);
+  const [loadedStyleUrl, setLoadedStyleUrl] = useState<string | null>(null);
+  const [incidentError, setIncidentError] = useState<string | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<
@@ -279,24 +356,10 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const predictionsDataRef = useRef<GeoJSON.FeatureCollection | null>(null);
   const [predictionData, setPredictionData] = useState<PredictionData | null>(null);
   const [predictionLoadCount, setPredictionLoadCount] = useState(0);
-  const predictionLoading = predictionLoadCount > 0;
-  const [predictionRuns, setPredictionRuns] = useState<
-    Array<{
-      id: string;
-      shortId: string;
-      runName: string;
-      modelId: string;
-      status: "pending" | "running" | "completed" | "failed";
-      horizonHours: number;
-      windowStartMs: number;
-      windowEndMs: number;
-      triggeredBy: "cron" | "manual";
-      startedAtMs: number | null;
-      completedAtMs: number | null;
-      errorMessage: string | null;
-      createdAtMs: number;
-    }>
-  >([]);
+  const [initialPredictionsLoaded, setInitialPredictionsLoaded] = useState(false);
+  const predictionLoading = predictionLoadCount > 0 || !initialPredictionsLoaded;
+  const [predictionError, setPredictionError] = useState<string | null>(null);
+  const [predictionRuns, setPredictionRuns] = useState<PredictionRun[]>([]);
   const [selectedPredictionRunId, setSelectedPredictionRunId] = useState<string | null>(null);
   const selectedPredictionRunIdRef = useRef<string | null>(null);
   const [selectedPredictionId, setSelectedPredictionId] = useState<string | null>(null);
@@ -312,9 +375,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
   const [activeHelpOpen, setActiveHelpOpen] = useState(false);
   const [currentStyleId, setCurrentStyleId] =
     useState<MapTilerStyleId>(styleId);
-  const [filters, setFilters] = useState<IncidentFilters>(
-    () => filtersRef.current,
-  );
+  const [filters, setFilters] = useState<IncidentFilters>(makeDefaultFilters);
+  const filtersRef = useRef<IncidentFilters>(filters);
   const [incidents, setIncidents] = useState<IncidentFeatureCollection>({
     type: "FeatureCollection",
     features: [],
@@ -326,7 +388,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     return mapTilerStyleUrl(currentStyleId, maptilerKey);
   }, [maptilerKey, currentStyleId]);
 
-  const isLoading = loadingCount > 0;
+  const mapLoading = styleUrl !== "" && loadedStyleUrl !== styleUrl;
+  const isLoading = loadingCount > 0 || mapLoading;
   const startLoading = () => setLoadingCount((c) => c + 1);
   const stopLoading = () => setLoadingCount((c) => Math.max(0, c - 1));
   const isAbortError = (e: unknown) =>
@@ -349,13 +412,6 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     if (!styleUrl) return;
 
     let visibilityHandler: (() => void) | null = null;
-    startLoading();
-    let didStop = false;
-    const stopOnce = () => {
-      if (didStop) return;
-      didStop = true;
-      stopLoading();
-    };
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: styleUrl,
@@ -440,9 +496,10 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
         src.setData(next);
         srcRaw.setData(next);
         setIncidents(next);
+        setIncidentError(null);
       } catch (e) {
         if (!isAbortError(e)) {
-          setIncidents((prev) => prev);
+          setIncidentError(INCIDENTS_ERROR_MESSAGE);
         }
       } finally {
         stopLoading();
@@ -454,7 +511,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     };
 
     map.on("load", () => {
-      stopOnce();
+      setLoadedStyleUrl(styleUrl);
       void ensureLucideImages(map);
       const beforeLabels = findLabelAnchorLayerId(map);
       map.addSource("incidents", {
@@ -759,7 +816,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               "#22c55e",
               ["==", ["get", "success"], false],
               "#ef4444",
-              "#22c55e",
+              "#facc15",
             ],
             "circle-radius": [
               "interpolate", ["linear"], ["get", "predictedCount"],
@@ -775,7 +832,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               "#22c55e",
               ["==", ["get", "success"], false],
               "#ef4444",
-              "#22c55e",
+              "#facc15",
             ],
             "circle-stroke-width": 1,
             "circle-stroke-opacity": 0.8,
@@ -894,7 +951,6 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     map.on("moveend", onMoveEnd);
 
     return () => {
-      stopOnce();
       if (visibilityHandler) document.removeEventListener("visibilitychange", visibilityHandler);
       abortRef.current?.abort();
       abortRef.current = null;
@@ -1035,95 +1091,93 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
     };
   }, [heatmapSettings, styleUrl]);
 
-  const loadPredictions = useCallback(async (signal?: AbortSignal) => {
-    setPredictionLoadCount((c) => c + 1);
-    try {
-      const runsRes = await fetch("/api/predictions", {
-        cache: "no-store",
-        signal,
-      });
-      const runsData = await runsRes.json();
-      const runs = (runsData.runs ?? []) as Array<{
-        id: string;
-        shortId: string;
-        runName: string;
-        modelId: string;
-        status: "pending" | "running" | "completed" | "failed";
-        horizonHours: number;
-        windowStartMs: number;
-        windowEndMs: number;
-        triggeredBy: "cron" | "manual";
-        startedAtMs: number | null;
-        completedAtMs: number | null;
-        errorMessage: string | null;
-        createdAtMs: number;
-      }>;
-      setPredictionRuns(runs);
-      if (runs.length === 0) {
+  const applyPredictions = useCallback((result: PredictionsResult) => {
+    switch (result.status) {
+      case "runs-failed":
+        setPredictionError(result.message);
+        return;
+      case "no-runs":
+        setPredictionRuns([]);
+        setPredictionError(null);
         setPredictionData(null);
         setSelectedPredictionRunId(null);
         return;
-      }
-      const currentRunId = selectedPredictionRunIdRef.current;
-      const targetRunId =
-        currentRunId && runs.some((r) => r.id === currentRunId)
-          ? currentRunId
-          : runs[0]!.id;
-      if (targetRunId !== currentRunId) setSelectedPredictionRunId(targetRunId);
-      const targetRun = runs.find((r) => r.id === targetRunId) ?? runs[0]!;
-      const detailRes = await fetch(`/api/predictions/${targetRun.id}`, { cache: "no-store", signal });
-      const detail = await detailRes.json();
-      const predictions = (detail.predictions ?? []) as Array<{
-        id: string; runId: string;
-        lat: number | null; lng: number | null;
-        incidentType: string; city: string | null;
-        predictedCount: number; actualCount: number | null;
-        confidence: number | null; score: number | null;
-        evaluatedAtMs: number | null; createdAtMs: number;
-      }>;
-      const features = predictions
-        .filter((p) => p.lat != null && p.lng != null)
-        .map((p) => {
-          const success = p.score != null ? p.score >= 0.5 : null;
-          return {
-            type: "Feature" as const,
-            geometry: { type: "Point" as const, coordinates: [p.lng!, p.lat!] },
-            properties: {
-              incidentType: p.incidentType,
-              city: p.city,
-              predictedCount: p.predictedCount,
-              confidence: p.confidence ?? 0,
-              score: p.score,
-              success,
-            },
-          };
-        });
-      const fc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features };
-      predictionsDataRef.current = fc;
-      setPredictionData({ run: targetRun, predictions });
-      setSelectedPredictionId((prev) =>
-        prev && predictions.some((p) => p.id === prev) ? prev : null,
-      );
-      const m = mapRef.current;
-      if (m && m.isStyleLoaded() && m.getSource("predictions")) {
-        (m.getSource("predictions") as maplibregl.GeoJSONSource).setData(fc);
-      }
-    } catch {
-    } finally {
-      setPredictionLoadCount((c) => Math.max(0, c - 1));
+      case "detail-failed":
+        setPredictionRuns(result.runs);
+        setSelectedPredictionRunId(result.targetRun.id);
+        setPredictionError(result.message);
+        return;
+      case "loaded":
+        break;
+    }
+    const { runs, targetRun, predictions } = result;
+    setPredictionRuns(runs);
+    setPredictionError(null);
+    setSelectedPredictionRunId(targetRun.id);
+    const features = predictions
+      .filter((p) => p.lat != null && p.lng != null)
+      .map((p) => {
+        const success = p.score != null ? p.score >= 0.5 : null;
+        return {
+          type: "Feature" as const,
+          geometry: { type: "Point" as const, coordinates: [p.lng!, p.lat!] },
+          properties: {
+            incidentType: p.incidentType,
+            city: p.city,
+            predictedCount: p.predictedCount,
+            confidence: p.confidence ?? 0,
+            score: p.score,
+            success,
+          },
+        };
+      });
+    const fc: GeoJSON.FeatureCollection = { type: "FeatureCollection", features };
+    predictionsDataRef.current = fc;
+    setPredictionData({ run: targetRun, predictions });
+    setSelectedPredictionId((prev) =>
+      prev && predictions.some((p) => p.id === prev) ? prev : null,
+    );
+    const m = mapRef.current;
+    if (m && m.isStyleLoaded() && m.getSource("predictions")) {
+      (m.getSource("predictions") as maplibregl.GeoJSONSource).setData(fc);
     }
   }, []);
 
+  const requestPredictions = useCallback(
+    (signal?: AbortSignal) =>
+      fetchPredictions(() => selectedPredictionRunIdRef.current, signal)
+        .then(applyPredictions)
+        .catch(() => {}),
+    [applyPredictions],
+  );
+
+  const loadPredictions = useCallback(() => {
+    setPredictionLoadCount((c) => c + 1);
+    void requestPredictions().finally(() =>
+      setPredictionLoadCount((c) => Math.max(0, c - 1)),
+    );
+  }, [requestPredictions]);
+
   useEffect(() => {
     const ac = new AbortController();
-    void loadPredictions(ac.signal);
+    void requestPredictions(ac.signal).finally(() => {
+      if (!ac.signal.aborted) setInitialPredictionsLoaded(true);
+    });
     return () => ac.abort();
+  }, [requestPredictions]);
+
+  const refreshPredictions = useCallback(() => {
+    loadPredictions();
   }, [loadPredictions]);
+
+  const retryIncidents = useCallback(() => {
+    setFilters((f) => ({ ...f }));
+  }, []);
 
   const handleRunId = useCallback((id: string) => {
     setSelectedPredictionRunId(id);
     selectedPredictionRunIdRef.current = id;
-    void loadPredictions();
+    loadPredictions();
   }, [loadPredictions]);
 
   const flyToPrediction = useCallback(
@@ -1157,9 +1211,9 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)", marginBottom: 6 }}>{p.city}</div>
           )}
           <div style={{ display: "flex", gap: 8, fontSize: 11 }}>
-            <span style={{ color: "rgba(255,255,255,0.5)" }}>Predicted: <span style={{ color: "#22c55e" }}>{p.predictedCount}</span></span>
+            <span style={{ color: "rgba(255,255,255,0.5)" }}>Expected: <span style={{ color: "rgba(255,255,255,0.85)" }}>{p.predictedCount}</span></span>
             {p.confidence != null && (
-              <span style={{ color: "rgba(255,255,255,0.5)" }}>Conf: <span style={{ color: "rgba(255,255,255,0.85)" }}>{(p.confidence * 100).toFixed(0)}%</span></span>
+              <span style={{ color: "rgba(255,255,255,0.5)" }}>Confidence: <span style={{ color: "rgba(255,255,255,0.85)" }}>{(p.confidence * 100).toFixed(0)}%</span></span>
             )}
           </div>
         </div>,
@@ -1276,9 +1330,10 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
         src.setData(next);
         srcRaw.setData(next);
         setIncidents(next);
+        setIncidentError(null);
       } catch (e) {
         if (!isAbortError(e)) {
-          setIncidents((prev) => prev);
+          setIncidentError(INCIDENTS_ERROR_MESSAGE);
         }
       } finally {
         stopLoading();
@@ -1345,7 +1400,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
       {leftCollapsed && (
         <button
           type="button"
-          className="ui-panel absolute top-3 left-3 z-10 hidden items-center gap-2 px-3 py-2 text-[13px] font-medium text-white/85 hover:text-white md:inline-flex"
+          className="ui-panel absolute top-[70px] left-3 z-10 hidden items-center gap-2 px-3 py-2 text-[13px] font-medium text-white/85 hover:text-white md:inline-flex"
           onClick={() => setLeftCollapsed(false)}
           aria-label="Expand filters panel"
         >
@@ -1357,34 +1412,26 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
 
       <div
         className={
-          "ui-panel absolute top-3 left-3 right-3 z-10 w-auto max-w-[400px] p-4 md:right-auto md:w-[400px] " +
+          "ui-panel absolute top-[70px] left-3 right-3 z-10 w-auto max-w-[400px] p-4 md:right-auto md:w-[340px] lg:w-[400px] " +
           (leftCollapsed ? "hidden" : "hidden md:block")
         }
       >
-        <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[13px] font-semibold text-white/90">Play the markets</div>
-            <div className="mt-1 text-[11px] leading-4 text-white/60">
-              Use fake money to bet on outcomes.
-            </div>
+            <h1 className="text-[22px] leading-7 font-semibold text-white/95">Halton Crime Map</h1>
+            <p className="mt-1 text-[11px] leading-4 text-white/60">
+              Incidents reported by Halton Regional Police.
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Link className="ui-btn h-9 px-3 text-[13px]" href="/markets">
-              Markets
-            </Link>
-            <Link className="ui-btn h-9 px-3 text-[13px]" href="/predictions">
-              Predictions
-            </Link>
-            <button
-              type="button"
-              className="ui-btn inline-flex h-9 w-9 shrink-0 items-center justify-center p-0"
-              onClick={() => setLeftCollapsed(true)}
-              aria-label="Collapse filters panel"
-              title="Collapse"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="ui-btn inline-flex h-9 w-9 shrink-0 items-center justify-center p-0"
+            onClick={() => setLeftCollapsed(true)}
+            aria-label="Collapse filters panel"
+            title="Collapse"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
         </div>
         <div className="ui-divider mb-3" />
         <Filters
@@ -1409,17 +1456,17 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
           <span>
             {rightTab === "incidents"
               ? `Incidents (${incidents.features.length})`
-              : "Predictions"}
+              : "Forecast"}
           </span>
           {isLoading && rightTab === "incidents" && (
-            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
+            <span className="ui-spinner h-3 w-3" />
           )}
         </button>
       )}
 
       <div
         className={
-          "ui-panel absolute top-auto right-3 bottom-3 left-3 z-10 h-[42dvh] w-auto overflow-hidden md:top-3 md:right-3 md:bottom-auto md:left-auto md:h-[calc(100%-54px)] md:w-[400px] " +
+          "ui-panel absolute top-auto right-3 bottom-3 left-3 z-10 h-[42dvh] w-auto overflow-hidden md:top-3 md:right-3 md:bottom-auto md:left-auto md:h-[calc(100%-54px)] md:w-[340px] lg:w-[400px] " +
           (rightCollapsed ? "hidden" : "hidden md:block")
         }
       >
@@ -1430,8 +1477,9 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               "flex-1 py-2.5 text-[13px] font-medium transition-colors " +
               (rightTab === "incidents"
                 ? "text-white/95 border-b-2 border-white/80"
-                : "text-white/50 hover:text-white/70")
+                : "text-white/60 hover:text-white/80")
             }
+            aria-pressed={rightTab === "incidents"}
             onClick={() => setRightTab("incidents")}
           >
             Incidents
@@ -1442,11 +1490,12 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               "flex-1 py-2.5 text-[13px] font-medium transition-colors " +
               (rightTab === "predictions"
                 ? "text-[#22c55e] border-b-2 border-[#22c55e]"
-                : "text-white/50 hover:text-white/70")
+                : "text-white/60 hover:text-white/80")
             }
+            aria-pressed={rightTab === "predictions"}
             onClick={() => setRightTab("predictions")}
           >
-            Predictions
+            Forecast
           </button>
           <button
             type="button"
@@ -1464,16 +1513,19 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               items={incidents.features}
               onPick={flyToIncident}
               loading={isLoading}
+              error={incidentError}
+              onRetry={retryIncidents}
             />
           ) : (
             <PredictionsPanel
               data={predictionData}
               loading={predictionLoading}
+              error={predictionError}
               runs={predictionRuns}
               selectedRunId={selectedPredictionRunId}
               onRunId={handleRunId}
               onPick={flyToPrediction}
-              onRefresh={() => void loadPredictions()}
+              onRefresh={refreshPredictions}
               selectedPredictionId={selectedPredictionId}
             />
           )}
@@ -1481,12 +1533,9 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
       </div>
 
       <div className="fixed bottom-0 left-0 right-0 z-20 flex items-center gap-2 border-t border-white/10 bg-neutral-900/95 px-3 py-2 md:hidden">
-        <Link className="ui-btn h-9 px-3 text-[13px]" href="/markets">
-          Markets
-        </Link>
         <button
           type="button"
-          className={`flex-1 ${mobilePanel === "filters" ? "ui-btn-primary" : "ui-btn"} h-9 text-[13px]`}
+          className={`flex-1 ${mobilePanel === "filters" ? "ui-btn-primary" : "ui-btn"} h-9 px-2 text-[13px]`}
           onClick={() =>
             setMobilePanel((p) => (p === "filters" ? null : "filters"))
           }
@@ -1495,7 +1544,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
         </button>
         <button
           type="button"
-          className={`flex-1 ${mobilePanel === "incidents" ? "ui-btn-primary" : "ui-btn"} h-9 text-[13px]`}
+          className={`flex-1 ${mobilePanel === "incidents" ? "ui-btn-primary" : "ui-btn"} h-9 px-2 text-[13px]`}
           onClick={() =>
             setMobilePanel((p) => (p === "incidents" ? null : "incidents"))
           }
@@ -1504,31 +1553,41 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
         </button>
         <button
           type="button"
-          className={`flex-1 ${mobilePanel === "predictions" ? "ui-btn-primary" : "ui-btn"} h-9 text-[13px]`}
+          className={`flex-1 ${mobilePanel === "predictions" ? "ui-btn-primary" : "ui-btn"} h-9 px-2 text-[13px]`}
           onClick={() =>
             setMobilePanel((p) => (p === "predictions" ? null : "predictions"))
           }
         >
-          Predictions
+          Forecast
         </button>
       </div>
 
       {mobilePanel !== null && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-neutral-900 md:hidden">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-panel-title"
+          className="fixed inset-0 z-50 flex flex-col bg-neutral-900 md:hidden"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.defaultPrevented) setMobilePanel(null);
+          }}
+        >
           <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3 shrink-0">
-            <div className="text-sm font-semibold text-white/90">
+            <h2 id="mobile-panel-title" className="text-sm font-semibold text-white/90">
               {mobilePanel === "filters"
                 ? "Filters"
                 : mobilePanel === "predictions"
-                  ? "Predictions"
+                  ? "Forecast"
                   : "Incidents"}
-            </div>
+            </h2>
             <button
               type="button"
-              className="ui-btn h-9 w-9 text-[16px] leading-none"
+              className="ui-btn h-9 w-9 p-0"
+              aria-label="Close"
+              autoFocus
               onClick={() => setMobilePanel(null)}
             >
-              ✕
+              <X className="h-4 w-4" />
             </button>
           </div>
           <div className="ui-divider mx-4 shrink-0" />
@@ -1555,6 +1614,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
               <PredictionsPanel
                 data={predictionData}
                 loading={predictionLoading}
+                error={predictionError}
                 runs={predictionRuns}
                 selectedRunId={selectedPredictionRunId}
                 onRunId={handleRunId}
@@ -1562,7 +1622,7 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
                   flyToPrediction(p);
                   setMobilePanel(null);
                 }}
-                onRefresh={() => void loadPredictions()}
+                onRefresh={refreshPredictions}
                 selectedPredictionId={selectedPredictionId}
               />
             ) : (
@@ -1570,6 +1630,8 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
                 <Sidebar
                   items={incidents.features}
                   loading={isLoading}
+                  error={incidentError}
+                  onRetry={retryIncidents}
                   onPick={(f) => {
                     flyToIncident(f);
                     setMobilePanel(null);
@@ -1604,18 +1666,12 @@ export function CrimeMap({ styleId = DEFAULT_STYLE_ID }: Props) {
         setFilters={setFilters}
         filterResetConfirmOpen={filterResetConfirmOpen}
         setFilterResetConfirmOpen={setFilterResetConfirmOpen}
+        loading={isLoading}
+        error={incidentError}
+        onRetry={retryIncidents}
       />
 
-      {isLoading && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-end justify-center">
-          <div className="ui-panel-strong inline-flex items-center gap-2 px-3 py-2 mb-4 text-[12px] text-white/85">
-            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
-            <span>Updating...</span>
-          </div>
-        </div>
-      )}
-
-      <div ref={containerRef} className="h-full w-full" />
+      <div ref={containerRef} className="h-[calc(100%-53px)] w-full md:h-full" />
     </div>
   );
 }

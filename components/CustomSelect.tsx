@@ -275,6 +275,11 @@ export function CustomSelect({
                 }}
                 onMouseEnter={() => setActiveIndex(i)}
                 onKeyDown={(e) => {
+                  if (e.key === "Tab") {
+                    btnRef.current?.focus();
+                    setOpen(false);
+                    return;
+                  }
                   if (e.key === "Escape") {
                     e.preventDefault();
                     setOpen(false);

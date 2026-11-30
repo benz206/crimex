@@ -1,12 +1,11 @@
 import type {
+  ActualIncident,
   PredictInput,
   PredictOutput,
-  TrainInput,
-  CalibrationInput,
   ModelState,
 } from "../../domain/types";
 import type { PredictionModelPort } from "../../application/ports";
-import { groupHistorical, average } from "./utils";
+import { average } from "./utils";
 
 // ── Snapshot types ────────────────────────────────────────────────────────────
 
@@ -25,9 +24,12 @@ type TrainedSnapshot = {
   horizons: number[];
 };
 
-type TrainedModelState = {
-  snapshot: TrainedSnapshot | null;
-};
+function readSnapshot(state: ModelState | null): TrainedSnapshot | null {
+  const raw = state?.["snapshot"];
+  if (typeof raw !== "object" || raw === null) return null;
+  if ((raw as Record<string, unknown>)["format"] !== "lightgbm-treedump-v1") return null;
+  return raw as TrainedSnapshot;
+}
 
 // ── LightGBM tree-walking ─────────────────────────────────────────────────────
 
@@ -99,66 +101,64 @@ function cyclicalCos(value: number, period: number): number {
 
 // ── Feature builder ───────────────────────────────────────────────────────────
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
+
+const torontoFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Toronto",
+  weekday: "short",
+  hour: "numeric",
+  month: "numeric",
+  hourCycle: "h23",
+});
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  Mon: 0,
+  Tue: 1,
+  Wed: 2,
+  Thu: 3,
+  Fri: 4,
+  Sat: 5,
+  Sun: 6,
+};
+
+function torontoCalendar(ms: number) {
+  const parts = torontoFormat.formatToParts(new Date(ms));
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    dow: WEEKDAY_INDEX[get("weekday")] ?? 0,
+    hour: Number(get("hour")) % 24,
+    month: Number(get("month")) || 1,
+  };
+}
+
+export type CountFeatures = { c4w: number; c8w: number; c24h: number; c7d: number };
+
+export function countFeatures(incidentTimesMs: number[], anchorMs: number, cutoffMs = anchorMs): CountFeatures {
+  const anchor = torontoCalendar(anchorMs);
+  const counts: CountFeatures = { c4w: 0, c8w: 0, c24h: 0, c7d: 0 };
+  for (const t of incidentTimesMs) {
+    if (t >= cutoffMs || t < cutoffMs - 8 * WEEK_MS) continue;
+    if (t >= cutoffMs - DAY_MS) counts.c24h++;
+    if (t >= cutoffMs - 7 * DAY_MS) counts.c7d++;
+    const local = torontoCalendar(t);
+    if (local.dow !== anchor.dow || local.hour !== anchor.hour) continue;
+    counts.c8w++;
+    if (t >= cutoffMs - 4 * WEEK_MS) counts.c4w++;
+  }
+  return counts;
+}
+
 function buildFeatureVector(
   snapshot: TrainedSnapshot,
   incidentType: string,
   city: string,
-  horizonHours: number,
   windowStartMs: number,
-  counts: { c4w: number; c8w: number; c24h: number; c7d: number },
+  counts: CountFeatures,
 ): number[] {
-  // Local time at prediction window start (America/Toronto)
-  const anchorDate = new Date(windowStartMs);
-  // We can't load the zoneinfo library here — derive Toronto local time via
-  // toLocaleString offset. Toronto is UTC-5 (EST) or UTC-4 (EDT). We use the
-  // JS Intl API to extract the local-time parts.
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Toronto",
-    hour: "numeric",
-    minute: "numeric",
-    weekday: "short",
-    month: "numeric",
-    hour12: false,
-  }).formatToParts(anchorDate);
-
-  const get = (type: string) =>
-    parts.find((p) => p.type === type)?.value ?? "";
-
-  const hour = parseInt(get("hour"), 10) || 0;
-  const month = anchorDate.toLocaleDateString("en-CA", {
-    timeZone: "America/Toronto",
-    month: "numeric",
-  });
-  const monthNum = parseInt(month, 10) || 1;
-
-  // Day-of-week: JS Date.getDay() is UTC; use locale weekday
-  const weekdayStr = get("weekday"); // e.g. "Mon", "Tue" …
-  const weekdayMap: Record<string, number> = {
-    Mon: 0,
-    Tue: 1,
-    Wed: 2,
-    Thu: 3,
-    Fri: 4,
-    Sat: 5,
-    Sun: 6,
-  };
-  const dow = weekdayMap[weekdayStr] ?? 0;
-
-  // Cyclical time features
-  const dow_sin = cyclicalSin(dow, 7);
-  const dow_cos = cyclicalCos(dow, 7);
-  const hour_sin = cyclicalSin(hour, 24);
-  const hour_cos = cyclicalCos(hour, 24);
-  const month_sin = cyclicalSin(monthNum, 12);
-  const month_cos = cyclicalCos(monthNum, 12);
-
-  // Historical count features (log1p)
-  const log1p = (v: number) => Math.log1p(Math.max(0, v));
-  const feat_4w = log1p(counts.c4w);
-  const feat_8w = log1p(counts.c8w);
-  const feat_24h = log1p(counts.c24h);
-  const feat_7d = log1p(counts.c7d);
-  const feat_horizon = log1p(horizonHours);
+  const { dow, hour, month } = torontoCalendar(windowStartMs);
 
   // Categorical encoding: incident_type → type_id numeric, city → city_id numeric
   const typeId = snapshot.categorical.incident_type[incidentType] ?? -1;
@@ -166,17 +166,16 @@ function buildFeatureVector(
 
   // Build numeric values for each feature_name in order
   const numericMap: Record<string, number> = {
-    dow_sin,
-    dow_cos,
-    hour_sin,
-    hour_cos,
-    month_sin,
-    month_cos,
-    count_4w_same_dow_hour: feat_4w,
-    count_8w_same_dow_hour: feat_8w,
-    count_24h: feat_24h,
-    count_7d: feat_7d,
-    horizon_hours: feat_horizon,
+    dow_sin: cyclicalSin(dow, 7),
+    dow_cos: cyclicalCos(dow, 7),
+    hour_sin: cyclicalSin(hour, 24),
+    hour_cos: cyclicalCos(hour, 24),
+    month_sin: cyclicalSin(month, 12),
+    month_cos: cyclicalCos(month, 12),
+    count_4w_same_dow_hour: counts.c4w,
+    count_8w_same_dow_hour: counts.c8w,
+    count_24h: counts.c24h,
+    count_7d: counts.c7d,
     type_id: typeId,
     city_id: cityId,
   };
@@ -184,41 +183,29 @@ function buildFeatureVector(
   return snapshot.feature_names.map((name) => numericMap[name] ?? 0);
 }
 
-// ── Derive historical count approximations from IncidentAggregate[] ───────────
+type IncidentGroup = {
+  incidentType: string;
+  city: string;
+  timesMs: number[];
+  lats: number[];
+  lngs: number[];
+};
 
-type CountApprox = { c4w: number; c8w: number; c24h: number; c7d: number };
-
-function deriveCountApproximations(
-  historicalData: import("../../domain/types").IncidentAggregate[],
-  incidentType: string,
-  city: string,
-): CountApprox {
-  const matching = historicalData.filter(
-    (agg) =>
-      agg.incidentType === incidentType &&
-      (agg.city ?? "") === city,
-  );
-
-  if (matching.length === 0) {
-    return { c4w: 0, c8w: 0, c24h: 0, c7d: 0 };
+function groupIncidents(incidents: ActualIncident[]): IncidentGroup[] {
+  const groups = new Map<string, IncidentGroup>();
+  for (const inc of incidents) {
+    const city = inc.city ?? "";
+    const key = `${inc.incidentType}||${city}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { incidentType: inc.incidentType, city, timesMs: [], lats: [], lngs: [] };
+      groups.set(key, g);
+    }
+    g.timesMs.push(inc.dateMs);
+    g.lats.push(inc.lat);
+    g.lngs.push(inc.lng);
   }
-
-  // Sort by periodMs ascending so we can take "last N" weeks
-  const sorted = [...matching].sort(
-    (a, b) => (a.periodMs ?? 0) - (b.periodMs ?? 0),
-  );
-  const totalCount = sorted.reduce((s, a) => s + a.count, 0);
-
-  // Approximate: use total over all available weeks for 8w window, half for 4w
-  // This is a defensive approximation when bucketing details aren't available.
-  const c8w = totalCount;
-  const c4w = Math.round(totalCount / 2);
-  // Use the most recent week as proxy for 7-day window; 24h ≈ 1/7 of that
-  const lastWeekCount = sorted[sorted.length - 1]?.count ?? 0;
-  const c7d = lastWeekCount;
-  const c24h = Math.round(lastWeekCount / 7);
-
-  return { c4w, c8w, c24h, c7d };
+  return [...groups.values()];
 }
 
 // ── TrainedModel class ────────────────────────────────────────────────────────
@@ -228,43 +215,10 @@ let _noSnapshotWarned = false;
 export class TrainedModel implements PredictionModelPort {
   readonly id = "trained-v1";
   readonly trainable = false;
-
-  private state: TrainedModelState = { snapshot: null };
-
-  getState(): ModelState {
-    return { snapshot: this.state.snapshot } as ModelState;
-  }
-
-  setState(state: ModelState): void {
-    const raw = state["snapshot"];
-    if (raw === null || raw === undefined) {
-      this.state = { snapshot: null };
-      return;
-    }
-    if (typeof raw !== "object") {
-      this.state = { snapshot: null };
-      return;
-    }
-    const s = raw as Record<string, unknown>;
-    if (s["format"] !== "lightgbm-treedump-v1") {
-      this.state = { snapshot: null };
-      return;
-    }
-    this.state = { snapshot: raw as TrainedSnapshot };
-  }
-
-   
-  async train(_input: TrainInput): Promise<void> {
-    // NO-OP: training happens offline in the Kaggle notebook.
-  }
-
-   
-  calibrate(_input: CalibrationInput): void {
-    // NO-OP: calibration happens offline.
-  }
+  readonly usesSnapshot = true;
 
   async predict(input: PredictInput): Promise<PredictOutput[]> {
-    const { snapshot } = this.state;
+    const snapshot = readSnapshot(input.state);
 
     if (snapshot === null) {
       if (!_noSnapshotWarned) {
@@ -276,58 +230,41 @@ export class TrainedModel implements PredictionModelPort {
       return [];
     }
 
-    const groups = groupHistorical(input.historicalData);
-
     const results: PredictOutput[] = [];
 
-    for (const [key, g] of groups) {
-      if (g.counts.length === 0) continue;
+    for (const g of groupIncidents(input.rawIncidents)) {
+      if (!(g.incidentType in snapshot.categorical.incident_type)) continue;
+      if (!(g.city in snapshot.categorical.city)) continue;
 
-      const parts = key.split("||");
-      const incidentType = parts[0] ?? "";
-      const city = parts[1] ?? "";
-
-      const counts = deriveCountApproximations(
-        input.historicalData,
-        incidentType,
-        city,
-      );
-
+      const counts = countFeatures(g.timesMs, input.windowStartMs, input.issuedAtMs);
       const features = buildFeatureVector(
         snapshot,
-        incidentType,
-        city,
-        input.horizonHours,
+        g.incidentType,
+        g.city,
         input.windowStartMs,
         counts,
       );
 
       const rawScore =
-        evaluateForest(snapshot.trees, features) + snapshot.init_score;
+        evaluateForest(snapshot.trees, features) + (snapshot.init_score ?? 0);
 
       // Poisson objective: link = exp(raw_score)
-      const predictedCountFloat = Math.exp(rawScore);
-      const predictedCount = Math.max(0, Math.round(predictedCountFloat));
+      const predictedRate = Math.max(0, Math.exp(rawScore));
+      const predictedCount = Math.max(1, Math.round(predictedRate));
 
-      // Confidence heuristic mirroring confidenceFromCounts style
-      const meanCount =
-        g.counts.reduce((a, b) => a + b, 0) / g.counts.length;
+      const weeklyMean = counts.c8w / 8;
       const confidence =
-        1 / (1 + Math.abs(rawScore - Math.log(meanCount + 1e-6)));
+        1 / (1 + Math.abs(rawScore - Math.log(weeklyMean + 1e-6)));
 
-      const lat = average(g.lats);
-      const lng = average(g.lngs);
-
-      if (predictedCount >= 1) {
-        results.push({
-          incidentType,
-          city: city || null,
-          predictedCount,
-          confidence: Math.min(1, Math.max(0, confidence)),
-          lat,
-          lng,
-        });
-      }
+      results.push({
+        incidentType: g.incidentType,
+        city: g.city || null,
+        predictedCount,
+        predictedRate,
+        confidence: Math.min(1, Math.max(0, confidence)),
+        lat: average(g.lats),
+        lng: average(g.lngs),
+      });
     }
 
     return results;

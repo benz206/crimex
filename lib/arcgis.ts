@@ -47,7 +47,7 @@ function pad2(n: number) {
   return String(n).padStart(2, "0");
 }
 
-function formatSqlTimestampUtc(ms: number) {
+export function formatSqlTimestampUtc(ms: number) {
   assertFinite(ms, "ms");
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) throw new Error("Invalid date");

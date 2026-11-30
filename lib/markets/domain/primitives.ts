@@ -7,7 +7,7 @@ export function cents(n: number): Cents {
 
 export function clampPriceCents(n: number): Cents {
   if (!Number.isInteger(n)) throw new Error("priceCents must be an integer");
-  if (n < 0 || n > 100) throw new Error("priceCents out of range");
+  if (n < 1 || n > 99) throw new Error("priceCents out of range");
   return n as Cents;
 }
 

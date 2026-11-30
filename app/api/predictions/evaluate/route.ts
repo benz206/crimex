@@ -1,7 +1,7 @@
 import { checkAndConsolidate } from "@/lib/predictions/application/usecases/checkAndConsolidate";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
-import { httpErrorResponse, requireCronSecret } from "@/lib/predictions/presentation/http";
+import { httpErrorResponse, requireCronSecret } from "@/lib/http";
 import { getServiceRoleServerClient } from "@/lib/supabase";
 
 async function handleEvaluate(req: Request) {

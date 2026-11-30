@@ -1,5 +1,5 @@
 export type RunStatus = "pending" | "running" | "completed" | "failed";
-export type TriggerType = "cron" | "manual";
+export type TriggerType = "cron" | "manual" | "lead";
 
 export type ModelMeta = {
   id: string;
@@ -75,23 +75,6 @@ export type RunFilters = {
   limit?: number;
 };
 
-export type IncidentAggregate = {
-  incidentType: string;
-  city: string | null;
-  count: number;
-  avgLat: number | null;
-  avgLng: number | null;
-  periodMs?: number;
-};
-
-export type HistoricalQuery = {
-  hourOfDay: number;
-  dayOfWeek: number;
-  weeksBack: number;
-  incidentTypes?: string[];
-  excludeRoadsideTests?: boolean;
-};
-
 export type ActualQuery = {
   windowStartMs: number;
   windowEndMs: number;
@@ -102,8 +85,9 @@ export type PredictInput = {
   horizonHours: number;
   windowStartMs: number;
   windowEndMs: number;
-  historicalData: IncidentAggregate[];
-  rawIncidents?: ActualIncident[];
+  issuedAtMs?: number;
+  rawIncidents: ActualIncident[];
+  state: ModelState | null;
 };
 
 export type PredictOutput = {
@@ -116,13 +100,6 @@ export type PredictOutput = {
   lng: number | null;
 };
 
-export type TrainInput = {
-  horizonHours: number;
-  windowStartMs: number;
-  windowEndMs: number;
-  historicalData: IncidentAggregate[];
-};
-
 export type ModelState = Record<string, unknown>;
 
 export type ModelStateSnapshot = {
@@ -132,26 +109,4 @@ export type ModelStateSnapshot = {
   updatedAtMs: number;
   source: string | null;
   runId: string | null;
-};
-
-export type IncidentTypeBias = {
-  incidentType: string;
-  avgBias: number;
-  avgScore: number;
-  sampleCount: number;
-};
-
-export type ModelCalibrationData = {
-  modelId: string;
-  runCount: number;
-  avgScore: number | null;
-  avgMAE: number | null;
-  avgBias: number | null;
-  recentTrend: "improving" | "stable" | "degrading" | null;
-  byIncidentType: IncidentTypeBias[];
-};
-
-export type CalibrationInput = {
-  calibration: ModelCalibrationData;
-  historicalData: IncidentAggregate[];
 };

@@ -11,9 +11,11 @@ import type {
   TradingRepo,
   WalletRepo,
 } from "../application/ports";
-import type { Outcome, MarketType } from "../domain/types";
+import type { Outcome } from "../domain/types";
 import {
+  AppError,
   BonusCooldownError,
+  ForbiddenError,
   InsufficientFundsError,
   InvalidMarketTypeError,
   MarketAlreadyResolvedError,
@@ -21,9 +23,33 @@ import {
   NotFoundError,
   UnauthorizedError,
 } from "../application/errors";
+import { RateLimitedError } from "@/lib/errors";
+
+const RPC_PASSTHROUGH_CODES = [
+  "daily_fund_cap_exceeded",
+  "amount_exceeds_per_call_cap",
+  "invalid_amount",
+  "invalid_price",
+  "invalid_qty",
+  "invalid_outcome",
+  "invalid_side",
+  "invalid_title",
+  "order_not_found",
+];
+
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null && "message" in e && typeof e.message === "string") {
+    return e.message;
+  }
+  return String(e);
+}
 
 function mapRpcError(e: unknown): Error {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorMessage(e);
+  const limited = msg.match(/rate_limited retry_after=(\d+)/);
+  if (limited) return new RateLimitedError(Number(limited[1]));
+  if (msg.includes("duplicate_submission")) return new AppError("DUPLICATE_SUBMISSION", "duplicate_submission");
   if (msg.includes("unauthorized")) return new UnauthorizedError();
   if (msg.includes("cooldown")) return new BonusCooldownError();
   if (msg.includes("market_already_resolved")) return new MarketAlreadyResolvedError();
@@ -31,6 +57,9 @@ function mapRpcError(e: unknown): Error {
   if (msg.includes("market_not_found")) return new NotFoundError("market not found");
   if (msg.includes("invalid_market_type")) return new InvalidMarketTypeError();
   if (msg.includes("insufficient_funds")) return new InsufficientFundsError();
+  if (msg.includes("forbidden")) return new ForbiddenError();
+  const passthrough = RPC_PASSTHROUGH_CODES.find((code) => msg.includes(code));
+  if (passthrough) return new AppError(passthrough.toUpperCase(), passthrough);
   return e instanceof Error ? e : new Error(msg);
 }
 
@@ -80,7 +109,6 @@ export class SupabaseMarketRepo implements MarketRepo {
       category: input.category ?? null,
       open_time: input.openTimeMs ? new Date(input.openTimeMs).toISOString() : null,
       close_time: input.closeTimeMs ? new Date(input.closeTimeMs).toISOString() : null,
-      market_type: (input.marketType ?? "orderbook") as MarketType,
     });
     if (error) throw mapRpcError(error);
     return {
@@ -159,22 +187,20 @@ export class SupabaseMarketRepo implements MarketRepo {
     };
   }
 
-  async resolve(marketId: string, resolvedOutcome: Outcome, _resolvedBy: string) {
-    // TODO: add p_resolved_by param to resolve_market_v1 RPC and pass _resolvedBy here;
-    // currently the RPC uses auth.uid() directly to record resolved_by.
-    const { error } = await this.sb.rpc("resolve_market_v1", {
+  async resolve(marketId: string, resolvedOutcome: Outcome, resolvedBy: string) {
+    const { error } = await this.sb.rpc("resolve_market_admin_v1", {
       p_market_id: marketId,
-      p_resolved_outcome: resolvedOutcome,
+      p_outcome: resolvedOutcome,
+      p_resolved_by: resolvedBy,
     });
     if (error) throw mapRpcError(error);
   }
 
-  async resolveParimutuel(marketId: string, resolvedOutcome: Outcome, _resolvedBy: string) {
-    // TODO: add p_resolved_by param to resolve_parimutuel_market_v1 RPC and pass _resolvedBy here;
-    // currently the RPC uses auth.uid() directly to record resolved_by.
-    const { error } = await this.sb.rpc("resolve_parimutuel_market_v1", {
+  async resolveParimutuel(marketId: string, resolvedOutcome: Outcome, resolvedBy: string) {
+    const { error } = await this.sb.rpc("resolve_parimutuel_admin_v1", {
       p_market_id: marketId,
-      p_resolved_outcome: resolvedOutcome,
+      p_outcome: resolvedOutcome,
+      p_resolved_by: resolvedBy,
     });
     if (error) throw mapRpcError(error);
   }

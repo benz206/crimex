@@ -55,6 +55,8 @@ export function Filters({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MapTilerGeocodeResult[]>([]);
   const [open, setOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
 
   useEffect(() => {
     if (!maptilerKey) return;
@@ -72,8 +74,13 @@ export function Filters({
             signal: ac.signal,
           });
           setResults(r);
-        } catch {
+          setSearchFailed(false);
+          setSearching(false);
+        } catch (e) {
+          if (e instanceof DOMException && e.name === "AbortError") return;
           setResults([]);
+          setSearchFailed(true);
+          setSearching(false);
         }
       })();
     }, 250);
@@ -97,22 +104,13 @@ export function Filters({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="-mt-1 text-[25px] font-semibold text-white/95">
-            Halton Crime
-          </div>
-        </div>
-        <div className="shrink-0" />
-      </div>
-
-      <div className="ui-divider" />
-
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="ui-title">Heatmap</div>
           <div className="mt-1 text-[11px] leading-4 text-white/60">
-            View heatmap data.
+            {heatmapEnabled
+              ? "On. Brighter areas had more incidents."
+              : "Shade the map by where incidents cluster."}
           </div>
         </div>
         <button
@@ -120,6 +118,7 @@ export function Filters({
           className={
             heatmapEnabled ? "ui-btn-primary shrink-0" : "ui-btn shrink-0"
           }
+          aria-haspopup="dialog"
           onClick={onHeatmapSettingsOpen}
         >
           Heatmap
@@ -134,11 +133,18 @@ export function Filters({
               className="ui-input pr-10 placeholder:text-white/35"
               value={query}
               placeholder="Search Halton address/place"
+              autoComplete="off"
               onChange={(e) => {
                 setQuery(e.target.value);
+                setSearching(e.target.value.trim().length > 0);
                 setOpen(true);
               }}
               onFocus={() => setOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape" || !open || !query.trim()) return;
+                e.preventDefault();
+                setOpen(false);
+              }}
             />
             {query.length > 0 && (
               <button
@@ -148,6 +154,7 @@ export function Filters({
                 onClick={() => {
                   setQuery("");
                   setResults([]);
+                  setSearching(false);
                   setOpen(false);
                 }}
               >
@@ -156,9 +163,25 @@ export function Filters({
             )}
           </div>
         </label>
-        {open && results.length > 0 && (
-          <div className="ui-panel-strong absolute z-10 mt-2 w-full overflow-hidden">
-            {results.map((r) => (
+        {open && query.trim().length > 0 && (
+          <div
+            aria-live="polite"
+            className="ui-panel-strong absolute z-10 mt-2 w-full overflow-hidden"
+          >
+            {searching ? (
+              <div className="flex items-center gap-2 px-3 py-2.5 text-sm text-white/70">
+                <span className="ui-spinner" />
+                Searching…
+              </div>
+            ) : searchFailed ? (
+              <div className="px-3 py-2.5 text-sm text-(--danger)">
+                Search isn&apos;t working right now. Try again in a moment.
+              </div>
+            ) : results.length === 0 ? (
+              <div className="px-3 py-2.5 text-sm text-white/70">
+                No places found. Try a street name or town.
+              </div>
+            ) : results.map((r) => (
               <button
                 key={r.id}
                 type="button"
@@ -249,7 +272,7 @@ export function Filters({
       {showCustom && (
         <div className="grid grid-cols-1 gap-2">
           <label className="flex flex-col gap-1">
-            <span className="ui-label">Start (Toronto)</span>
+            <span className="ui-label">From (Toronto time)</span>
             <input
               type="datetime-local"
               className="ui-input"
@@ -287,7 +310,7 @@ export function Filters({
           </label>
 
           <label className="flex flex-col gap-1">
-            <span className="ui-label">End (Toronto)</span>
+            <span className="ui-label">To (Toronto time)</span>
             <input
               type="datetime-local"
               className="ui-input"

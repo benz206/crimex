@@ -4,6 +4,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { Notice } from "@/components/Notice";
 
 export function AuthCallbackClient({
   code,
@@ -21,7 +22,7 @@ export function AuthCallbackClient({
   }, [redirectTo]);
 
   const [msg, setMsg] = useState<string | null>(() =>
-    code ? null : "Missing OAuth code.",
+    code ? null : "This sign-in link is incomplete or has already been used.",
   );
 
   useEffect(() => {
@@ -34,14 +35,14 @@ export function AuthCallbackClient({
       .then(({ error }) => {
         if (!alive) return;
         if (error) {
-          setMsg(error.message);
+          setMsg("We couldn't finish signing you in. The link may have expired.");
           return;
         }
         router.replace(safeRedirectTo);
       })
-      .catch((e) => {
+      .catch(() => {
         if (!alive) return;
-        setMsg(e instanceof Error ? e.message : "Something went wrong.");
+        setMsg("We couldn't finish signing you in. Please try again.");
       });
 
     return () => {
@@ -51,23 +52,11 @@ export function AuthCallbackClient({
 
   return (
     <div className="min-h-dvh w-full bg-black">
-      <div className="mx-auto flex min-h-dvh w-full max-w-[520px] items-center justify-center p-3">
-        <div className="ui-panel w-full p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[20px] font-semibold text-white/95">
-                Signing in
-              </div>
-              <div className="mt-1 text-[11px] leading-4 text-white/60">
-                Finishing Google sign-in...
-              </div>
-            </div>
-            <Link className="ui-btn h-9 px-3 text-[13px]" href="/">
-              Back
-            </Link>
-          </div>
-
-          <div className="ui-divider mt-4" />
+      <div className="mx-auto flex min-h-dvh w-full max-w-[440px] items-center justify-center p-3">
+        <div className="ui-panel w-full p-5">
+          <h1 className="text-[20px] font-semibold text-white/95">
+            {msg ? "Sign-in didn't finish" : "Signing you in"}
+          </h1>
 
           {!sb ? (
             <div className="mt-4 ui-card">
@@ -82,12 +71,28 @@ export function AuthCallbackClient({
               </div>
             </div>
           ) : msg ? (
-            <div className="mt-4 ui-card text-[11px] leading-4 text-(--danger)">
-              {msg}
+            <div className="mt-4 flex flex-col gap-3">
+              <Notice tone="error">{msg}</Notice>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  className="ui-btn-primary"
+                  href={`/login?redirectTo=${encodeURIComponent(safeRedirectTo)}`}
+                >
+                  Try signing in again
+                </Link>
+                <Link className="ui-btn" href="/">
+                  Go to the map
+                </Link>
+              </div>
             </div>
           ) : (
-            <div className="mt-4 ui-card text-[12px] text-white/70">
-              Please wait...
+            <div
+              className="mt-3 flex items-center gap-2 text-[12px] text-white/70"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="ui-spinner" aria-hidden />
+              Finishing Google sign-in…
             </div>
           )}
         </div>
@@ -95,5 +100,3 @@ export function AuthCallbackClient({
     </div>
   );
 }
-
-

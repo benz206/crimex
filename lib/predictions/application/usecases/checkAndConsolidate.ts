@@ -3,6 +3,10 @@ import { evaluatePrediction } from "./evaluatePrediction";
 
 type ConsolidationPass = "check" | "recheck";
 
+const HOUR_MS = 60 * 60 * 1000;
+const SCORING_DELAY_MS = 24 * HOUR_MS;
+const SCORING_LOOKBACK_MS = 9 * 24 * HOUR_MS;
+
 type ConsolidationResult = {
   runId: string;
   pass: ConsolidationPass;
@@ -135,8 +139,13 @@ export async function checkAndConsolidate(
 ) {
   const nowMs = input?.nowMs ?? Date.now();
   const mode: CheckMode = input?.mode ?? "all";
-  const runs = await deps.predictionRepo.listRuns({ status: "completed" });
-  const expiredRunIds = runs.filter((r) => r.windowEndMs <= nowMs).map((r) => r.id);
+  const runs = await deps.predictionRepo.listRuns({
+    status: "completed",
+    startMs: nowMs - SCORING_LOOKBACK_MS,
+  });
+  const expiredRunIds = runs
+    .filter((r) => r.windowEndMs <= nowMs - SCORING_DELAY_MS)
+    .map((r) => r.id);
   await input?.onProgress?.({
     phase: "check",
     expiredRunCount: expiredRunIds.length,

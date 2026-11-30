@@ -30,7 +30,7 @@ export function NavBar({ title, subtitle, backHref, backLabel }: NavBarProps) {
       >
         {backHref && (
           <Link
-            className="ui-btn h-9 shrink-0 px-3 text-[13px]"
+            className="ui-btn hidden h-9 shrink-0 px-3 text-[13px] sm:inline-flex"
             href={backHref}
             aria-label={backLabel ?? "Back"}
           >
@@ -62,13 +62,13 @@ export function NavBar({ title, subtitle, backHref, backLabel }: NavBarProps) {
       </nav>
       <div className="flex items-baseline justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="truncate text-[20px] font-semibold text-(--foreground)">
+          <h1 className="text-[20px] leading-7 font-semibold break-words text-(--foreground)">
             {title}
           </h1>
           {subtitle && (
-            <p className="mt-1 truncate text-[11px] leading-4 text-(--muted-2)">
+            <div className="mt-1 text-[12px] leading-5 text-(--muted)">
               {subtitle}
-            </p>
+            </div>
           )}
         </div>
       </div>

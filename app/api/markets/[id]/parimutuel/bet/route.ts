@@ -1,7 +1,7 @@
 import { placeParimutuelBet } from "@/lib/markets/application/usecases/placeParimutuelBet";
 import { createAuthedSupabaseClient } from "@/lib/markets/infrastructure/supabaseAuthedClient";
 import { SupabaseParimutuelRepo } from "@/lib/markets/infrastructure/supabaseRepos";
-import { httpErrorResponse, requireBearerToken } from "@/lib/markets/presentation/http";
+import { httpErrorResponse, readJsonBody, requireBearerToken, requireInt, requireUuid } from "@/lib/http";
 
 export async function POST(
   req: Request,
@@ -12,15 +12,14 @@ export async function POST(
     const token = requireBearerToken(req);
     const sb = createAuthedSupabaseClient(token);
     const parimutuelRepo = new SupabaseParimutuelRepo(sb);
-    const body = (await req.json()) as unknown;
-    const b = body as { [k: string]: unknown } | null;
+    const b = await readJsonBody(req);
     const res = await placeParimutuelBet(
       { parimutuelRepo },
       { userId: "authed" },
       {
-        marketId: id,
-        outcome: b?.outcome as "YES" | "NO",
-        amountCents: typeof b?.amountCents === "number" ? b.amountCents : NaN,
+        marketId: requireUuid(id, "marketId"),
+        outcome: b.outcome as "YES" | "NO",
+        amountCents: requireInt(b.amountCents, 1, Number.MAX_SAFE_INTEGER, "INVALID_AMOUNT"),
       },
     );
     return Response.json(res, { status: 201 });

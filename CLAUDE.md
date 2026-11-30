@@ -15,6 +15,7 @@ bun run build            # next build
 bun start                # production server
 bun lint                 # eslint (eslint-config-next)
 bun format               # prettier --write .
+bun test:unit            # bun test over lib/ (unit tests live next to the code as *.test.ts)
 bun test:e2e             # playwright (boots `bun dev` automatically)
 bun test:e2e:ui          # playwright UI mode
 bunx playwright test e2e/auth.spec.ts                # run a single spec file
@@ -34,11 +35,13 @@ Three roughly independent product surfaces share the same app:
 
 1. **Crime map** (`/`) — full-screen MapLibre map. `app/page.tsx` is a Client Component that lazy-loads `components/CrimeMap.tsx` via `next/dynamic({ ssr: false })`. Incidents come from ArcGIS by default, or Supabase `incidents` table when `NEXT_PUBLIC_SUPABASE_INCIDENTS=1`.
 2. **Prediction markets** (`/markets`, `/api/markets/*`, `/api/orders/*`) — play-money order-book and parimutuel markets. All matching/settlement logic lives in Postgres RPCs (`*_v1`), not JS.
-3. **Crime prediction engine** (`/predictions`, `/api/predictions/*`) — pluggable model registry; runs persisted to `prediction_runs` + `predictions` tables; trained model state in `prediction_model_snapshots`.
+3. **Crime prediction engine** (`/predictions`, `/api/predictions/*`) — pluggable model registry; runs persisted to `prediction_runs` + `predictions` tables; the current trained model version is listed in `prediction_model_versions` and its snapshot lives in R2.
 
-`lib/markets/` and `lib/predictions/` both follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + `AppError` hierarchy) → `infrastructure/` (Supabase repos, matching engine, model implementations) → `presentation/` (HTTP helpers used by route handlers). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
+**Incident sources** (`lib/sources/`): each police feed is a typed `SourceConfig` (ArcGIS URL, field names, raw type → shared category map) registered in `lib/sources/registry.ts`. `ingest_incidents_v1` upserts a scan window into `incidents` keyed by `(source_id, source_key)` and logs adds/edits/removals to `incident_changes`. Load a source's history locally with `bun scripts/ingest_source.ts <sourceId> <days>`.
 
-API route handlers all follow the same wiring: read bearer token → build a per-request authed Supabase client (`createAuthedSupabaseClient(token)`) → construct repos → invoke use case → return JSON. Errors are thrown as `AppError` subclasses and mapped by `httpErrorResponse()`.
+`lib/markets/`, `lib/predictions/` and `lib/sources/` follow hexagonal architecture: `domain/` (pure types) → `application/` (use cases + port interfaces + module errors) → `infrastructure/` (Supabase repos, matching engine, model implementations). New work in these areas must respect that layering — use cases must not import from `infrastructure/`.
+
+API route handlers all follow the same wiring: read bearer token → build a per-request authed Supabase client (`createAuthedSupabaseClient(token)`) → construct repos → invoke use case → return JSON. Every module's errors extend the single `AppError` in `lib/errors.ts`; route handlers map them with `httpErrorResponse()` and guard requests with `requireBearerToken` / `requireSupabaseUser` / `requireCronSecret` / `assertAdmin`, all from `lib/http.ts`.
 
 ### Supabase client rules (easy to get wrong)
 - Browser: one singleton via `getSupabaseClient()` (persists session).
@@ -46,16 +49,18 @@ API route handlers all follow the same wiring: read bearer token → build a per
 - Server authed: **must** be per-request via `createAuthedSupabaseClient(token)`, because each user has a different JWT.
 
 ### Cron / scheduled functions
-Cron is run by **Vercel Cron** (`vercel.json`). To fit the Hobby plan's 2-cron limit, individual jobs are consolidated into two daily orchestrator routes that invoke the underlying handlers in-process:
+Cron is run by **Vercel Cron** (`vercel.json`, Pro plan). Individual jobs are consolidated into two orchestrator routes that invoke the underlying handlers in-process:
 
 | Job | Schedule | Endpoint | Sub-steps |
 |-----|----------|----------|-----------|
-| `daily` | `15 0 * * *` | `GET /api/cron/daily` | `incidents/ingest` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
-| `predictions` | `0 12 * * *` | `GET /api/cron/predictions` | `predictions/cron` (top up to `dailyTarget=100`) → `predictions/evaluate` |
+| `hourly` | `0 * * * *` | `GET /api/cron/hourly` | `incidents/ingest?lookbackDays=2` → `predictions/cron` (opens the forecast windows starting this hour) |
+| `daily` | `15 0 * * *` | `GET /api/cron/daily` | `incidents/ingest?lookbackDays=30` (catches late edits/removals) → `predictions/evaluate` → `markets/auto/generate-seeds` → `markets/auto/seed` → `markets/auto/resolve-admin` |
+
+Forecasts use fixed Toronto-time windows (`lib/predictions/domain/windows.ts`): a 4h window at 00/04/08/12/16/20 and a 24h window at midnight, one run per model per window. History is fetched once per tick and shared by every model. Runs are scored 24h after their window closes so late-published incidents count.
 
 Cron auth uses `Authorization: Bearer <secret>`. The secret may be either `CRON_SECRET` (preferred, what Vercel Cron sends automatically) or the legacy `PREDICTIONS_CRON_SECRET`. Locally, hit any cron endpoint with `curl -H "Authorization: Bearer $CRON_SECRET" ...` (see README for examples).
 
-The orchestrators are thin: verify the cron secret once, then import each downstream route's `GET` handler and call it with a forged `Request` carrying the same `Authorization` header. When adding a new cron step, prefer extending an existing orchestrator over adding a third Vercel cron entry (Hobby cap).
+The orchestrators are thin: verify the cron secret once, then import each downstream route's `GET` handler and call it with a forged `Request` carrying the same `Authorization` header. When adding a new cron step, prefer extending an existing orchestrator over adding a third Vercel cron entry, so each tick stays one function invocation.
 
 ## Conventions
 
@@ -87,6 +92,7 @@ Required:
 - `NEXT_PUBLIC_MAPTILER_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY` (server-side cron / admin RPCs)
 - `CRON_SECRET` (preferred; what Vercel Cron sends). `PREDICTIONS_CRON_SECRET` is still honored for backward compat.
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` — the forecast model runs in-process and loads its current snapshot from Cloudflare R2 (uploaded by the Kaggle notebook, see `notebooks/R2_SETUP.md`). Without them it falls back to the `prediction_model_snapshots` table.
 
 Optional (enables auth + Supabase incidents path):
 - `NEXT_PUBLIC_SUPABASE_URL`

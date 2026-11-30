@@ -10,13 +10,14 @@ function collectErrors(page: import("@playwright/test").Page): string[] {
 }
 
 test.describe("Navigation", () => {
-  // The full NavBar with aria-label="Primary" is on interior pages (Markets, Predictions, Login, Profile).
-  // The home page uses HomeOverlayNav which only has a "Crime Map" link.
-
-  test("home page has Crime Map nav link", async ({ page }) => {
+  test("home page has the primary nav with Map marked current", async ({ page }) => {
     await page.goto("/", { timeout: 30_000 });
-    // HomeOverlayNav renders a "Crime Map" link
-    await expect(page.getByRole("link", { name: "Crime Map" })).toBeVisible({ timeout: 10_000 });
+    const nav = page.getByRole("navigation", { name: "Primary" });
+    const mapLink = nav.getByRole("link", { name: "Map", exact: true });
+    await expect(mapLink).toBeVisible({ timeout: 10_000 });
+    await expect(mapLink).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Markets" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Predictions" })).toBeVisible();
   });
 
   test("navigate to /markets from home via desktop panel link", async ({ page }) => {
@@ -28,7 +29,7 @@ test.describe("Navigation", () => {
     await page.getByRole("link", { name: "Markets" }).first().click();
 
     await page.waitForURL("**/markets", { timeout: 15_000 });
-    await expect(page.getByRole("heading", { name: "Markets" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Markets", exact: true })).toBeVisible({
       timeout: 10_000,
     });
     expect(errors.filter((e) => !e.includes("favicon"))).toHaveLength(0);
@@ -81,7 +82,7 @@ test.describe("Navigation", () => {
     const errors = collectErrors(page);
     await page.goto("/markets", { timeout: 30_000 });
 
-    await expect(page.getByRole("heading", { name: "Markets" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Markets", exact: true })).toBeVisible({
       timeout: 10_000,
     });
     expect(errors.filter((e) => !e.includes("favicon"))).toHaveLength(0);
