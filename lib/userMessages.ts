@@ -17,6 +17,7 @@ const MESSAGES: Record<string, string> = {
   INVALID_OUTCOME: "Choose YES or NO.",
   INVALID_SIDE: "Choose whether to buy or sell.",
   INVALID_TITLE: "Give the market a title.",
+  DUPLICATE_SUBMISSION: "We already got that a moment ago. Refresh to see it before trying again.",
   INTERNAL: "Something went wrong on our end. Please try again in a moment.",
 };
 

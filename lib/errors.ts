@@ -23,3 +23,11 @@ export class ValidationError extends AppError {
     super("VALIDATION", message);
   }
 }
+
+export class RateLimitedError extends AppError {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    super("RATE_LIMITED", `Rate limited, retry after ${retryAfterSeconds}s`);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}

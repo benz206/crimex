@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SupabaseWalletRepo } from "./supabaseRepos";
+import { SupabaseMarketRepo, SupabaseWalletRepo } from "./supabaseRepos";
 import { AppError, ForbiddenError, InsufficientFundsError } from "../application/errors";
+import { RateLimitedError } from "@/lib/errors";
+import { httpErrorResponse } from "@/lib/http";
 
 function clientReturningRpcError(error: { message: string; code?: string }) {
   return {
@@ -44,5 +46,45 @@ describe("Supabase RPC error mapping", () => {
   test("keeps the database message for unmapped errors", async () => {
     const repo = new SupabaseWalletRepo(clientReturningRpcError({ message: "connection reset" }));
     await expect(repo.fund("user", 100)).rejects.toThrow("connection reset");
+  });
+});
+
+describe("rate limit and duplicate errors from database triggers", () => {
+  test("maps rate_limited to RateLimitedError carrying the retry time", async () => {
+    const repo = new SupabaseWalletRepo(
+      clientReturningRpcError({ message: "rate_limited retry_after=125", code: "P0001" }),
+    );
+    const err = await repo.fund("user", 100).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitedError);
+    expect((err as RateLimitedError).retryAfterSeconds).toBe(125);
+    const res = httpErrorResponse(err);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("125");
+    expect((await res.json()).message).toBe("You're doing that too often. Please wait 3 minutes and try again.");
+  });
+
+  test("maps duplicate_submission to a 409", async () => {
+    const repo = new SupabaseWalletRepo(clientReturningRpcError({ message: "duplicate_submission" }));
+    const err = await repo.fund("user", 100).catch((e: unknown) => e);
+    expect((err as AppError).code).toBe("DUPLICATE_SUBMISSION");
+    expect(httpErrorResponse(err).status).toBe(409);
+  });
+});
+
+describe("SupabaseMarketRepo.create", () => {
+  test("calls create_market_v1 with exactly its five parameters", async () => {
+    let call: { fn: string; args: Record<string, unknown> } | null = null;
+    const sb = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        call = { fn, args };
+        return {
+          data: { id: "m1", title: "t", status: "open", created_by: "u", created_at: "2026-11-30T00:00:00Z" },
+          error: null,
+        };
+      },
+    } as unknown as SupabaseClient;
+    await new SupabaseMarketRepo(sb).create("u", { title: "t", marketType: "orderbook" });
+    expect(call!.fn).toBe("create_market_v1");
+    expect(Object.keys(call!.args).sort()).toEqual(["category", "close_time", "description", "open_time", "title"]);
   });
 });

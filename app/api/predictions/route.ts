@@ -5,40 +5,42 @@ import { getConsolidatedStats } from "@/lib/predictions/application/usecases/get
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { ArcGISIncidentData } from "@/lib/predictions/infrastructure/incidentData";
 import { getModel, listModels } from "@/lib/predictions/infrastructure/models/registry";
-import { assertAdmin, httpErrorResponse, requireSupabaseUser } from "@/lib/http";
+import { assertAdmin, httpErrorResponse, readJsonBody, requireInt, requireSupabaseUser } from "@/lib/http";
 import { getAnonServerClient, getServiceRoleServerClient } from "@/lib/supabase";
 import { ValidationError } from "@/lib/predictions/application/errors";
 import type { RunStatus } from "@/lib/predictions/domain/types";
 import type { CheckMode } from "@/lib/predictions/application/usecases/checkAndConsolidate";
+
+const RUN_STATUSES: readonly string[] = ["pending", "running", "completed", "failed"] satisfies RunStatus[];
+const DEFAULT_RUN_LIMIT = 100;
+const MAX_RUN_LIMIT = 500;
+const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export async function GET(req: Request) {
   try {
     const sb = getAnonServerClient();
     const predictionRepo = new SupabasePredictionRepo(sb);
     const url = new URL(req.url);
-    const status = url.searchParams.get("status") as RunStatus | null;
+    const status = url.searchParams.get("status");
     const modelId = url.searchParams.get("modelId");
     const startMs = url.searchParams.get("startMs");
     const endMs = url.searchParams.get("endMs");
     const includeModels = url.searchParams.get("includeModels");
     const limitRaw = url.searchParams.get("limit");
-    const limit = limitRaw ? Number(limitRaw) : null;
+    if (status && !RUN_STATUSES.includes(status)) throw new ValidationError("Unknown status");
+    if (modelId && !getModel(modelId)) throw new ValidationError("Unknown model");
     const runs = await listRuns(
       { predictionRepo },
       {
-        ...(status ? { status } : {}),
+        ...(status ? { status: status as RunStatus } : {}),
         ...(modelId ? { modelId } : {}),
-        ...(startMs ? { startMs: Number(startMs) } : {}),
-        ...(endMs ? { endMs: Number(endMs) } : {}),
-        ...(limit != null && Number.isFinite(limit) && limit > 0 ? { limit: Math.min(1000, Math.floor(limit)) } : {}),
+        ...(startMs ? { startMs: requireInt(Number(startMs), 0, MAX_DATE_MS) } : {}),
+        ...(endMs ? { endMs: requireInt(Number(endMs), 0, MAX_DATE_MS) } : {}),
+        limit: limitRaw ? requireInt(Number(limitRaw), 1, MAX_RUN_LIMIT) : DEFAULT_RUN_LIMIT,
       },
     );
-    const cappedRuns =
-      limit != null && Number.isFinite(limit) && limit > 0
-        ? runs.slice(0, Math.min(1000, Math.floor(limit)))
-        : runs;
     const includeStats = url.searchParams.get("includeStats");
-    const responseBody: Record<string, unknown> = { runs: cappedRuns };
+    const responseBody: Record<string, unknown> = { runs };
     if (includeModels === "1" || includeModels === "true") {
       const snapshotMeta = await predictionRepo.listModelSnapshotsMeta();
       const snapshotsByModel = new Map<string, { horizons: number[]; latestMs: number }>();
@@ -62,7 +64,7 @@ export async function GET(req: Request) {
     if (includeStats === "1" || includeStats === "true") {
       responseBody.stats = await getConsolidatedStats({ predictionRepo });
     }
-    return Response.json(responseBody, { headers: { "Cache-Control": "private, max-age=10, stale-while-revalidate=30" } });
+    return Response.json(responseBody, { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } });
   } catch (e) {
     return httpErrorResponse(e);
   }
@@ -70,12 +72,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const { email } = await requireSupabaseUser(req);
-    assertAdmin(email);
+    assertAdmin(await requireSupabaseUser(req));
     const sb = getServiceRoleServerClient();
     const predictionRepo = new SupabasePredictionRepo(sb);
     const incidentData = new ArcGISIncidentData();
-    const body = (await req.json()) as Record<string, unknown>;
+    const body = await readJsonBody(req);
     const action = typeof body.action === "string" ? body.action : "run";
     const modelId = typeof body.modelId === "string" ? body.modelId : "trained-v1";
     const horizonHours = typeof body.horizonHours === "number" ? body.horizonHours : NaN;

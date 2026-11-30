@@ -11,7 +11,7 @@ import type {
   TradingRepo,
   WalletRepo,
 } from "../application/ports";
-import type { Outcome, MarketType } from "../domain/types";
+import type { Outcome } from "../domain/types";
 import {
   AppError,
   BonusCooldownError,
@@ -23,6 +23,7 @@ import {
   NotFoundError,
   UnauthorizedError,
 } from "../application/errors";
+import { RateLimitedError } from "@/lib/errors";
 
 const RPC_PASSTHROUGH_CODES = [
   "daily_fund_cap_exceeded",
@@ -46,6 +47,9 @@ function errorMessage(e: unknown): string {
 
 function mapRpcError(e: unknown): Error {
   const msg = errorMessage(e);
+  const limited = msg.match(/rate_limited retry_after=(\d+)/);
+  if (limited) return new RateLimitedError(Number(limited[1]));
+  if (msg.includes("duplicate_submission")) return new AppError("DUPLICATE_SUBMISSION", "duplicate_submission");
   if (msg.includes("unauthorized")) return new UnauthorizedError();
   if (msg.includes("cooldown")) return new BonusCooldownError();
   if (msg.includes("market_already_resolved")) return new MarketAlreadyResolvedError();
@@ -105,7 +109,6 @@ export class SupabaseMarketRepo implements MarketRepo {
       category: input.category ?? null,
       open_time: input.openTimeMs ? new Date(input.openTimeMs).toISOString() : null,
       close_time: input.closeTimeMs ? new Date(input.closeTimeMs).toISOString() : null,
-      market_type: (input.marketType ?? "orderbook") as MarketType,
     });
     if (error) throw mapRpcError(error);
     return {

@@ -1,11 +1,10 @@
 import { getMarketDetail } from "@/lib/markets/application/usecases/getMarketDetail";
-import { createAuthedSupabaseClient } from "@/lib/markets/infrastructure/supabaseAuthedClient";
 import {
   SupabaseMarketRepo,
   SupabaseParimutuelRepo,
   SupabaseTradingRepo,
 } from "@/lib/markets/infrastructure/supabaseRepos";
-import { httpErrorResponse } from "@/lib/http";
+import { httpErrorResponse, requireUuid } from "@/lib/http";
 import { getAnonServerClient } from "@/lib/supabase";
 
 export async function GET(
@@ -14,18 +13,17 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const auth = req.headers.get("authorization");
-    const sb = auth?.toLowerCase().startsWith("bearer ")
-      ? createAuthedSupabaseClient(auth.slice(7))
-      : getAnonServerClient();
+    const sb = getAnonServerClient();
     const marketRepo = new SupabaseMarketRepo(sb);
     const tradingRepo = new SupabaseTradingRepo(sb);
     const parimutuelRepo = new SupabaseParimutuelRepo(sb);
     const res = await getMarketDetail(
       { marketRepo, tradingRepo, parimutuelRepo },
-      { marketId: id },
+      { marketId: requireUuid(id, "marketId") },
     );
-    return Response.json(res);
+    return Response.json(res, {
+      headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=10" },
+    });
   } catch (e) {
     return httpErrorResponse(e);
   }

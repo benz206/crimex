@@ -1,4 +1,4 @@
-import { httpErrorResponse } from "@/lib/http";
+import { httpErrorResponse, requireUuid } from "@/lib/http";
 import { getAnonServerClient } from "@/lib/supabase";
 
 export async function GET(
@@ -6,18 +6,18 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { id } = await params;
+    const id = requireUuid((await params).id, "marketId");
     const sb = getAnonServerClient();
     const [tradesResult, betsResult] = await Promise.all([
       sb
         .from("trades")
-        .select("id,outcome,price_cents,qty,maker_user_id,taker_user_id,created_at")
+        .select("id,outcome,price_cents,qty,created_at")
         .eq("market_id", id)
         .order("created_at", { ascending: false })
         .limit(20),
       sb
         .from("parimutuel_bets")
-        .select("id,outcome,amount_cents,user_id,created_at")
+        .select("id,outcome,amount_cents,created_at")
         .eq("market_id", id)
         .order("created_at", { ascending: false })
         .limit(20),
@@ -31,7 +31,10 @@ export async function GET(
       taker_user_id: null,
     }));
     const bets = (betsResult.data ?? []).map((b) => ({ ...b, user_id: null }));
-    return Response.json({ trades, bets });
+    return Response.json(
+      { trades, bets },
+      { headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=10" } },
+    );
   } catch (e) {
     return httpErrorResponse(e);
   }

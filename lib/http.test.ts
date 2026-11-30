@@ -1,12 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { httpErrorResponse, requireCronSecret } from "@/lib/http";
+import { RateLimitedError } from "@/lib/errors";
+import {
+  assertAdmin,
+  httpErrorResponse,
+  optionalText,
+  readJsonBody,
+  requireCronSecret,
+  requireInt,
+  requireUuid,
+} from "@/lib/http";
 import { AppError, ForbiddenError, MarketClosedError } from "@/lib/markets/application/errors";
 import { ValidationError } from "@/lib/predictions/application/errors";
 
 const originalCronSecret = process.env.CRON_SECRET;
+const originalAdminEmails = process.env.ADMIN_EMAILS;
 
 afterEach(() => {
   process.env.CRON_SECRET = originalCronSecret;
+  process.env.ADMIN_EMAILS = originalAdminEmails;
 });
 
 describe("httpErrorResponse", () => {
@@ -69,5 +80,80 @@ describe("httpErrorResponse", () => {
       caught = e;
     }
     expect(httpErrorResponse(caught).status).toBe(401);
+  });
+});
+
+describe("rate limiting", () => {
+  test("maps RateLimitedError to 429 with Retry-After and a plain message", async () => {
+    const res = httpErrorResponse(new RateLimitedError(30));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("30");
+    expect(await res.json()).toEqual({
+      error: "RATE_LIMITED",
+      message: "You're doing that too often. Please wait a minute and try again.",
+    });
+  });
+});
+
+describe("input bounds", () => {
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    new Request("http://internal/api/orders", { method: "POST", body, headers });
+
+  async function statusOf(fn: () => unknown): Promise<number> {
+    try {
+      await fn();
+      return 200;
+    } catch (e) {
+      return httpErrorResponse(e).status;
+    }
+  }
+
+  test("readJsonBody accepts a small JSON object", async () => {
+    expect(await readJsonBody(post('{"qty":1}'))).toEqual({ qty: 1 });
+  });
+
+  test("readJsonBody rejects oversized, malformed and non-object bodies with 400", async () => {
+    expect(await statusOf(() => readJsonBody(post(JSON.stringify({ t: "x".repeat(20_000) }))))).toBe(400);
+    expect(await statusOf(() => readJsonBody(post("{}", { "content-length": "999999" })))).toBe(400);
+    expect(await statusOf(() => readJsonBody(post("{not json")))).toBe(400);
+    expect(await statusOf(() => readJsonBody(post("[1,2]")))).toBe(400);
+    expect(await statusOf(() => readJsonBody(post("null")))).toBe(400);
+  });
+
+  test("requireUuid rejects anything but a UUID", async () => {
+    expect(requireUuid("0b5c2f9e-3d4a-4c1b-9e8f-1a2b3c4d5e6f", "id")).toBe("0b5c2f9e-3d4a-4c1b-9e8f-1a2b3c4d5e6f");
+    expect(await statusOf(() => requireUuid("1 or 1=1", "id"))).toBe(400);
+    expect(await statusOf(() => requireUuid(42, "id"))).toBe(400);
+  });
+
+  test("requireInt enforces integer range with the given code", async () => {
+    expect(requireInt(50, 0, 100, "INVALID_PRICE")).toBe(50);
+    for (const bad of [-1, 101, 50.5, NaN, "50", 1e300]) {
+      const res = httpErrorResponse((() => {
+        try {
+          requireInt(bad, 0, 100, "INVALID_PRICE");
+        } catch (e) {
+          return e;
+        }
+      })());
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("INVALID_PRICE");
+    }
+  });
+
+  test("optionalText caps length and ignores non-strings", async () => {
+    expect(optionalText("hello", 10)).toBe("hello");
+    expect(optionalText(7, 10)).toBeNull();
+    expect(await statusOf(() => optionalText("x".repeat(11), 10))).toBe(400);
+  });
+});
+
+describe("assertAdmin", () => {
+  test("requires an allow-listed and confirmed email", () => {
+    process.env.ADMIN_EMAILS = "admin@example.com";
+    expect(() => assertAdmin({ email: "Admin@example.com", emailConfirmed: true })).not.toThrow();
+    expect(() => assertAdmin({ email: "admin@example.com", emailConfirmed: false })).toThrow(AppError);
+    expect(() => assertAdmin({ email: "someone@example.com", emailConfirmed: true })).toThrow(AppError);
+    expect(() => assertAdmin({ email: null, emailConfirmed: true })).toThrow(AppError);
   });
 });

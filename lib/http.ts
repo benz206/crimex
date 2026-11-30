@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { AppError } from "@/lib/errors";
+import { AppError, RateLimitedError, ValidationError } from "@/lib/errors";
 import { getServiceRoleServerClient } from "@/lib/supabase";
 import { userMessage } from "@/lib/userMessages";
 
@@ -22,9 +22,31 @@ const STATUS_BY_CODE: Record<string, number> = {
   INSUFFICIENT_FUNDS: 409,
   BONUS_COOLDOWN: 409,
   MARKET_ALREADY_RESOLVED: 409,
+  DUPLICATE_SUBMISSION: 409,
+  RATE_LIMITED: 429,
 };
 
+const MAX_BODY_BYTES = 16_384;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function waitPhrase(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 1) return "a minute";
+  if (minutes < 60) return `${minutes} minutes`;
+  const hours = Math.ceil(minutes / 60);
+  return hours === 1 ? "an hour" : `${hours} hours`;
+}
+
 export function httpErrorResponse(e: unknown): Response {
+  if (e instanceof RateLimitedError) {
+    return Response.json(
+      {
+        error: e.code,
+        message: `You're doing that too often. Please wait ${waitPhrase(e.retryAfterSeconds)} and try again.`,
+      },
+      { status: 429, headers: { "Retry-After": String(e.retryAfterSeconds) } },
+    );
+  }
   if (e instanceof AppError) {
     const status = STATUS_BY_CODE[e.code] ?? 500;
     return Response.json({ error: e.code, message: userMessage(e.code) }, { status });
@@ -75,19 +97,59 @@ export async function callStep(
 
 export async function requireSupabaseUser(
   req: Request,
-): Promise<{ userId: string; email: string | null }> {
+): Promise<{ userId: string; email: string | null; emailConfirmed: boolean }> {
   const token = requireBearerToken(req);
   const { data } = await getServiceRoleServerClient().auth.getUser(token);
   if (!data.user) throw new AppError("UNAUTHORIZED", "Invalid token");
-  return { userId: data.user.id, email: data.user.email ?? null };
+  return {
+    userId: data.user.id,
+    email: data.user.email ?? null,
+    emailConfirmed: Boolean(data.user.email_confirmed_at),
+  };
 }
 
-export function assertAdmin(email: string | null | undefined): void {
+export function assertAdmin(user: { email: string | null; emailConfirmed: boolean }): void {
   const allowList = (process.env.ADMIN_EMAILS ?? "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  if (!email || !allowList.includes(email.toLowerCase())) {
+  if (!user.emailConfirmed || !user.email || !allowList.includes(user.email.toLowerCase())) {
     throw new AppError("UNAUTHORIZED", "Admin access required");
   }
+}
+
+export async function readJsonBody(req: Request): Promise<Record<string, unknown>> {
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    throw new ValidationError("Request body too large");
+  }
+  const text = await req.text();
+  if (text.length > MAX_BODY_BYTES) throw new ValidationError("Request body too large");
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new ValidationError("Request body must be JSON");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ValidationError("Request body must be a JSON object");
+  }
+  return body as Record<string, unknown>;
+}
+
+export function requireUuid(value: unknown, name: string): string {
+  if (typeof value !== "string" || !UUID_RE.test(value)) throw new ValidationError(`${name} must be a UUID`);
+  return value;
+}
+
+export function requireInt(value: unknown, min: number, max: number, code = "VALIDATION"): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new AppError(code, `expected an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+export function optionalText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  if (value.length > maxLength) throw new ValidationError(`text must be at most ${maxLength} characters`);
+  return value;
 }

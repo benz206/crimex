@@ -1,14 +1,13 @@
-import { assertAdmin, requireSupabaseUser, httpErrorResponse } from "@/lib/http";
+import { assertAdmin, requireSupabaseUser, httpErrorResponse, readJsonBody } from "@/lib/http";
 import { getServiceRoleServerClient } from "@/lib/supabase";
 import { SupabasePredictionRepo } from "@/lib/predictions/infrastructure/supabaseRepos";
 import { resetPredictions } from "@/lib/predictions/application/usecases/resetPredictions";
 
 export async function POST(req: Request) {
   try {
-    const { email } = await requireSupabaseUser(req);
-    assertAdmin(email);
+    assertAdmin(await requireSupabaseUser(req));
 
-    const body = (await req.json()) as Record<string, unknown>;
+    const body = await readJsonBody(req);
     if (body.confirm !== true) {
       return Response.json({ error: "Confirmation required" }, { status: 400 });
     }
