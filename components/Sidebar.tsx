@@ -10,6 +10,7 @@ import {
 import { memo, useMemo, useState } from "react";
 import { CustomSelect } from "@/components/CustomSelect";
 import { SkeletonCardList } from "@/components/Skeleton";
+import { Notice } from "@/components/Notice";
 
 const SidebarItem = memo(function SidebarItem({
   feature,
@@ -56,9 +57,11 @@ type Props = {
   items: IncidentFeature[];
   onPick: (item: IncidentFeature) => void;
   loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 };
 
-export function Sidebar({ items, onPick, loading = false }: Props) {
+export function Sidebar({ items, onPick, loading = false, error = null, onRetry }: Props) {
   const [sortKey, setSortKey] = useState<
     | "date_desc"
     | "date_asc"
@@ -112,25 +115,25 @@ export function Sidebar({ items, onPick, loading = false }: Props) {
   const paged = sorted.slice(start, start + pageSize);
 
   return (
-    <div className="flex h-full w-full flex-col">
+    <div className="flex h-full w-full flex-col" aria-busy={loading}>
       <div className="px-4 pt-4 pb-3">
-        <div className="pb-2 md:hidden">
-          <div className="mx-auto h-1 w-10 rounded-full bg-white/20" />
-        </div>
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[25px] font-semibold text-white/95">
+            <h2 className="hidden text-[25px] font-semibold text-white/95 md:block">
               Incidents
-            </div>
+            </h2>
           </div>
-          <div className="shrink-0 mb-auto inline-flex items-center gap-2 rounded-full bg-white/10 px-2.5 py-1 text-xs text-white/80 ring-1 ring-white/10">
-            {loading && (
-              <span className="inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
-            )}
+          <div
+            role="status"
+            className="shrink-0 mb-auto inline-flex items-center gap-2 rounded-full bg-white/10 px-2.5 py-1 text-xs text-white/80 ring-1 ring-white/10"
+          >
+            {loading && <span className="ui-spinner h-3 w-3" />}
             <span>
               {loading && total === 0
-                ? "Loading"
-                : `${paged.length} of ${total} in view`}
+                ? "Loading…"
+                : error && total === 0
+                  ? "Not loaded"
+                  : `${paged.length} of ${total} in view`}
             </span>
           </div>
         </div>
@@ -179,12 +182,17 @@ export function Sidebar({ items, onPick, loading = false }: Props) {
       </div>
       <div className="ui-divider mx-4" />
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3 pt-3">
+        {error && (
+          <Notice tone="error" onRetry={loading ? undefined : onRetry} className="mb-2">
+            {error}
+          </Notice>
+        )}
         {total === 0 ? (
-          loading ? (
+          error ? null : loading ? (
             <SkeletonCardList rows={6} />
           ) : (
             <div className="ui-card text-[12px] text-white/60">
-              No incidents in view. Try zooming out or widening the date range.
+              No incidents match. Try zooming out, picking a longer date range, or clearing filters.
             </div>
           )
         ) : (

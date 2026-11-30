@@ -77,15 +77,12 @@ test.describe("Home page — crime map", () => {
     // The panel has "Heatmap Settings" heading
     await expect(page.getByText("Heatmap Settings")).toBeVisible({ timeout: 5_000 });
 
-    // It has an Enabled/Disabled toggle button
-    const enabledBtn = page.getByRole("button", { name: /enabled|disabled/i });
-    await expect(enabledBtn).toBeVisible();
+    const toggle = page.getByRole("button", { name: "Show heatmap" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
     // Enable heatmap
-    const initialText = await enabledBtn.textContent();
-    await enabledBtn.click();
-    const newText = await enabledBtn.textContent();
-    expect(newText).not.toBe(initialText);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 
   test("sidebar shows incident tab and count", async ({ page }) => {
@@ -99,8 +96,6 @@ test.describe("Home page — crime map", () => {
 
     // There is also a mobile button that shows "Incidents (N)" — check that count badge
     // on mobile. On desktop, the Sidebar shows the big "Incidents" heading inside.
-    // The Sidebar header div with text "Incidents" (exact, inside the sidebar panel)
-    const sidebarHeading = page.locator("div.text-\\[25px\\]").filter({ hasText: "Incidents" });
-    await expect(sidebarHeading).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible({ timeout: 15_000 });
   });
 });

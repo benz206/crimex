@@ -56,6 +56,8 @@ export function formatIncidentDate(ms?: number) {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat(undefined, {
+    timeZone: "America/Toronto",
+    timeZoneName: "short",
     year: "numeric",
     month: "short",
     day: "numeric",

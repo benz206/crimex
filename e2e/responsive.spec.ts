@@ -22,7 +22,7 @@ test.describe("Responsive — 375×812 viewport", () => {
     await page.setViewportSize(MOBILE);
     await page.goto("/markets", { timeout: 30_000 });
 
-    await expect(page.getByRole("heading", { name: "Markets" })).toBeVisible({
+    await expect(page.getByRole("heading", { name: "Markets", exact: true })).toBeVisible({
       timeout: 10_000,
     });
 

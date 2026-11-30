@@ -1,5 +1,6 @@
 import { SupabaseMarketRepo } from "@/lib/markets/infrastructure/supabaseRepos";
 import { getServiceRoleServerClient } from "@/lib/supabase";
+import { notFound } from "next/navigation";
 import { MarketClient } from "./ui";
 
 export async function generateMetadata({
@@ -41,6 +42,7 @@ export default async function MarketPage({
     closeTimeMs?: number | null;
     createdAtMs?: number;
   } | null = null;
+  let missing = false;
 
   try {
     const sb = getServiceRoleServerClient();
@@ -57,10 +59,14 @@ export default async function MarketPage({
         // fall through — display "Unknown"
       }
       initialMarket = { ...market, createdByDisplay };
+    } else {
+      missing = true;
     }
   } catch {
     // fall through — client will fetch on mount
   }
+
+  if (missing) notFound();
 
   return <MarketClient marketId={id} initialMarket={initialMarket} />;
 }

@@ -1,11 +1,11 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, type KeyboardEvent } from "react";
 
 const SERIES_PREDICTED = "#3987e5";
 const SERIES_ACTUAL = "#d95926";
 const GRID = "rgba(255,255,255,0.08)";
-const AXIS_TEXT = "rgba(255,255,255,0.45)";
+const AXIS_TEXT = "rgba(255,255,255,0.6)";
 
 const VB_W = 680;
 const VB_H = 240;
@@ -63,10 +63,31 @@ function fmtNum(v: number): string {
 
 function ChartEmpty({ message }: { message: string }) {
   return (
-    <div className="flex h-[140px] items-center justify-center rounded-lg border border-dashed border-white/10 px-4 text-center text-[11px] leading-4 text-white/45">
+    <div className="flex h-[140px] items-center justify-center rounded-lg border border-dashed border-white/10 px-4 text-center text-[11px] leading-4 text-white/60">
       {message}
     </div>
   );
+}
+
+function useKeyboardHover(length: number) {
+  const [hover, setHover] = useState<number | null>(null);
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<SVGSVGElement>) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setHover((h) => (h == null ? 0 : Math.min(length - 1, h + 1)));
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setHover((h) => (h == null ? length - 1 : Math.max(0, h - 1)));
+      } else if (e.key === "Escape") {
+        setHover(null);
+      }
+    },
+    [length],
+  );
+  const onFocus = useCallback(() => setHover((h) => h ?? length - 1), [length]);
+  const onBlur = useCallback(() => setHover(null), []);
+  return { hover, setHover, onKeyDown, onFocus, onBlur };
 }
 
 function Legend({ items }: { items: Array<{ color: string; label: string }> }) {
@@ -90,7 +111,7 @@ export const PredictedVsActualChart = memo(function PredictedVsActualChart({
 }: {
   daily: DailyPoint[];
 }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const { hover, setHover, onKeyDown, onFocus, onBlur } = useKeyboardHover(daily.length);
   const [showTable, setShowTable] = useState(false);
 
   const geom = useMemo(() => {
@@ -131,21 +152,31 @@ export const PredictedVsActualChart = memo(function PredictedVsActualChart({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Legend
           items={[
-            { color: SERIES_PREDICTED, label: "Predicted" },
-            { color: SERIES_ACTUAL, label: "Actual" },
+            { color: SERIES_PREDICTED, label: "Expected" },
+            { color: SERIES_ACTUAL, label: "Reported" },
           ]}
         />
         <button
           type="button"
-          className="text-[10px] text-white/40 hover:text-white/65"
+          className="text-[11px] text-white/65 hover:text-white/85"
+          aria-expanded={showTable}
           onClick={() => setShowTable((p) => !p)}
         >
           {showTable ? "Hide data" : "Show data"}
         </button>
       </div>
 
-      <div className="relative mt-2">
-        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="w-full" role="img">
+      <div className="relative mt-2 overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${VB_W} ${VB_H}`}
+          className="w-full min-w-[480px] rounded-md"
+          role="img"
+          aria-label="Expected and reported incidents per day. Focus and use the arrow keys to read each day, or choose Show data."
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onFocus={onFocus}
+          onBlur={onBlur}
+        >
           {g.ticks.map((t) => (
             <g key={t}>
               <line x1={PAD.l} x2={VB_W - PAD.r} y1={g.y(t)} y2={g.y(t)} stroke={GRID} strokeWidth={1} />
@@ -224,9 +255,9 @@ export const PredictedVsActualChart = memo(function PredictedVsActualChart({
           >
             <div className="font-medium">{fmtDay(active.dayMs)}</div>
             <div className="mt-0.5 text-white/65">
-              Predicted {active.predictedTotal.toFixed(1)} · Actual {active.actualTotal}
+              Expected {active.predictedTotal.toFixed(1)} · Reported {active.actualTotal}
             </div>
-            <div className="text-white/45">
+            <div className="text-white/60">
               {active.runs} runs · {active.evaluatedPredictions} scored
             </div>
           </div>
@@ -234,12 +265,12 @@ export const PredictedVsActualChart = memo(function PredictedVsActualChart({
       </div>
 
       {ratio != null && (
-        <div className="mt-2 text-[11px] text-white/55">
-          Across {daily.length} day{daily.length === 1 ? "" : "s"}: predicted{" "}
-          <span className="text-white/85">{totalPredicted.toFixed(1)}</span> vs actual{" "}
+        <div className="mt-2 text-[11px] leading-4 text-white/65">
+          Across {daily.length} day{daily.length === 1 ? "" : "s"}: expected{" "}
+          <span className="text-white/85">{totalPredicted.toFixed(1)}</span>, reported{" "}
           <span className="text-white/85">{totalActual}</span> —{" "}
           <span className="text-white/85">{ratio.toFixed(2)}×</span>
-          {ratio > 1 ? " (over-predicting)" : ratio < 1 ? " (under-predicting)" : ""}
+          {ratio > 1 ? " (forecasts ran high)" : ratio < 1 ? " (forecasts ran low)" : ""}
         </div>
       )}
 
@@ -247,22 +278,22 @@ export const PredictedVsActualChart = memo(function PredictedVsActualChart({
         <div className="mt-2 overflow-x-auto">
           <table className="w-full text-[11px]">
             <thead>
-              <tr className="border-b border-white/10 text-left text-white/50">
-                <th className="pb-1.5 pr-3 font-medium">Day</th>
-                <th className="pb-1.5 pr-3 text-right font-medium">Predicted</th>
-                <th className="pb-1.5 pr-3 text-right font-medium">Actual</th>
-                <th className="pb-1.5 pr-3 text-right font-medium">Runs</th>
-                <th className="pb-1.5 text-right font-medium">Scored</th>
+              <tr className="border-b border-white/10 text-left text-white/60">
+                <th scope="col" className="pb-1.5 pr-3 font-medium">Day</th>
+                <th scope="col" className="pb-1.5 pr-3 text-right font-medium">Expected</th>
+                <th scope="col" className="pb-1.5 pr-3 text-right font-medium">Reported</th>
+                <th scope="col" className="pb-1.5 pr-3 text-right font-medium">Runs</th>
+                <th scope="col" className="pb-1.5 text-right font-medium">Forecasts scored</th>
               </tr>
             </thead>
             <tbody>
               {daily.map((d) => (
                 <tr key={d.dayMs} className="border-b border-white/5">
                   <td className="py-1.5 pr-3 text-white/80">{fmtDay(d.dayMs)}</td>
-                  <td className="py-1.5 pr-3 text-right text-white/60">{d.predictedTotal.toFixed(1)}</td>
-                  <td className="py-1.5 pr-3 text-right text-white/60">{d.actualTotal}</td>
-                  <td className="py-1.5 pr-3 text-right text-white/60">{d.runs}</td>
-                  <td className="py-1.5 text-right text-white/60">{d.evaluatedPredictions}</td>
+                  <td className="py-1.5 pr-3 text-right text-white/70">{d.predictedTotal.toFixed(1)}</td>
+                  <td className="py-1.5 pr-3 text-right text-white/70">{d.actualTotal}</td>
+                  <td className="py-1.5 pr-3 text-right text-white/70">{d.runs}</td>
+                  <td className="py-1.5 text-right text-white/70">{d.evaluatedPredictions}</td>
                 </tr>
               ))}
             </tbody>
@@ -278,7 +309,7 @@ export const CalibrationChart = memo(function CalibrationChart({
 }: {
   bins: CalibrationPoint[];
 }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const { hover, setHover, onKeyDown, onFocus, onBlur } = useKeyboardHover(bins.length);
 
   const geom = useMemo(() => {
     if (bins.length === 0) return null;
@@ -293,7 +324,7 @@ export const CalibrationChart = memo(function CalibrationChart({
 
   if (bins.length === 0) {
     return (
-      <ChartEmpty message="No evaluated predictions yet. Once runs are scored, each dot shows a group of predictions: on the dashed line means the predicted rate matched what actually happened." />
+      <ChartEmpty message="No scored forecasts yet. Once runs are scored, each dot shows a group of forecasts: on the dashed line means they expected about as many incidents as were reported." />
     );
   }
 
@@ -302,12 +333,22 @@ export const CalibrationChart = memo(function CalibrationChart({
 
   return (
     <div>
-      <div className="text-[11px] text-white/55">
-        Each dot is a group of predictions. On the dashed line = predicted rate matched reality.
-        Above = under-predicted, below = over-predicted.
+      <div className="text-[11px] leading-4 text-white/65">
+        Each dot groups forecasts that expected a similar number of incidents. On the dashed line means
+        they were right on average. Above the line, more incidents were reported than expected; below,
+        fewer. Bigger dots hold more forecasts.
       </div>
       <div className="relative mt-2 mx-auto" style={{ maxWidth: CAL_W }}>
-        <svg viewBox={`0 0 ${CAL_W} ${CAL_H}`} className="w-full" role="img">
+        <svg
+          viewBox={`0 0 ${CAL_W} ${CAL_H}`}
+          className="w-full rounded-md"
+          role="img"
+          aria-label="Calibration: average expected versus average reported incidents per group of forecasts. Focus and use the arrow keys to read each group."
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onFocus={onFocus}
+          onBlur={onBlur}
+        >
           {g.ticks.map((t) => (
             <g key={t}>
               <line x1={CAL_PAD.l} x2={CAL_W - CAL_PAD.r} y1={g.y(t)} y2={g.y(t)} stroke={GRID} strokeWidth={1} />
@@ -358,7 +399,7 @@ export const CalibrationChart = memo(function CalibrationChart({
             fontSize={10}
             fill={AXIS_TEXT}
           >
-            predicted rate
+            expected per forecast
           </text>
           <text
             x={12}
@@ -368,17 +409,17 @@ export const CalibrationChart = memo(function CalibrationChart({
             fill={AXIS_TEXT}
             transform={`rotate(-90 12 ${CAL_PAD.t + CAL_PLOT / 2})`}
           >
-            actual rate
+            reported per forecast
           </text>
         </svg>
 
         {active && (
           <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 rounded-md border border-white/10 bg-black/90 px-2.5 py-1.5 text-[11px] whitespace-nowrap text-white/85">
             <div className="font-medium">
-              predicted {active.avgPredicted.toFixed(3)} → actual {active.avgActual.toFixed(3)}
+              Expected {active.avgPredicted.toFixed(2)} → reported {active.avgActual.toFixed(2)} on average
             </div>
-            <div className="mt-0.5 text-white/45">
-              {active.n} predictions · rate {active.minPredicted.toFixed(3)}–{active.maxPredicted.toFixed(3)}
+            <div className="mt-0.5 text-white/60">
+              {active.n.toLocaleString("en-CA")} forecasts expecting {active.minPredicted.toFixed(2)}–{active.maxPredicted.toFixed(2)}
             </div>
           </div>
         )}

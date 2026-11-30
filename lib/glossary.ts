@@ -18,6 +18,10 @@ export const GLOSSARY = {
     "How often a forecast said incidents were expected and at least one was really reported.",
   calibration:
     "Does 30% really mean 30%? When we said something had a 30% chance, did it happen about 30% of the time?",
+  forecastWindow:
+    "The stretch of time a forecast covers. A 4-hour forecast starts at 12 AM, 4 AM, 8 AM, 12 PM, 4 PM and 8 PM Toronto time, and a 24-hour forecast starts at midnight.",
+  forecastConfidence:
+    "How closely this forecast agrees with the recent weekly average for this incident type and city. Higher means the model and recent history agree.",
 } as const;
 
 export type GlossaryTerm = keyof typeof GLOSSARY;

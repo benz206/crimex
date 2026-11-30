@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { Check } from "lucide-react";
 import type { HeatmapSettings } from "@/lib/types";
 
 type Props = {
@@ -44,38 +45,46 @@ export function HeatmapSettingsPanel({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-3 md:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 md:p-6"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="heatmap-settings-title"
         className="ui-panel w-full max-w-[760px] overflow-hidden md:max-h-[85dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-3">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-white/90">
+            <h2 id="heatmap-settings-title" className="text-sm font-semibold text-white/90">
               Heatmap Settings
-            </div>
+            </h2>
             <div className="mt-1 text-[11px] leading-4 text-white/60">
-              The heatmap is a density view. Increase radius for smoother blobs;
-              increase intensity for stronger hotspots.
+              The heatmap shades areas by how many incidents happened nearby.
+              While it&apos;s on, individual incidents are hidden. Increase
+              radius for smoother blobs; increase intensity for stronger
+              hotspots.
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               className={
                 enabled
-                  ? "ui-btn-primary h-9 px-3 text-[13px]"
-                  : "ui-btn h-9 px-3 text-[13px]"
+                  ? "ui-btn-primary h-9 shrink-0 px-3 text-[13px]"
+                  : "ui-btn h-9 shrink-0 px-3 text-[13px]"
               }
+              aria-pressed={enabled}
               onClick={() => onEnabled(!enabled)}
             >
-              {enabled ? "Enabled" : "Disabled"}
+              {enabled && <Check aria-hidden className="h-4 w-4" />}
+              Show heatmap
             </button>
             <button
               type="button"
               className="ui-btn h-9 px-3 text-[13px]"
+              autoFocus
               onClick={onClose}
             >
               Close
@@ -105,6 +114,7 @@ export function HeatmapSettingsPanel({
                 min={2}
                 max={30}
                 step={1}
+                aria-label="Radius (zoomed out)"
                 value={settings.radius0}
                 onChange={(e) => set({ radius0: toNum(e.target.value) })}
               />
@@ -129,6 +139,7 @@ export function HeatmapSettingsPanel({
                 min={10}
                 max={120}
                 step={1}
+                aria-label="Radius (zoomed in)"
                 value={settings.radius12}
                 onChange={(e) =>
                   set({ radius12: clamp(toNum(e.target.value), 10, 120) })
@@ -155,6 +166,7 @@ export function HeatmapSettingsPanel({
                 min={0.1}
                 max={2.0}
                 step={0.05}
+                aria-label="Intensity (zoomed out)"
                 value={settings.intensity0}
                 onChange={(e) =>
                   set({ intensity0: clamp(toNum(e.target.value), 0.1, 2.0) })
@@ -180,6 +192,7 @@ export function HeatmapSettingsPanel({
                 min={0.2}
                 max={3.0}
                 step={0.05}
+                aria-label="Intensity (zoomed in)"
                 value={settings.intensity12}
                 onChange={(e) =>
                   set({ intensity12: clamp(toNum(e.target.value), 0.2, 3.0) })
@@ -205,6 +218,7 @@ export function HeatmapSettingsPanel({
                 min={0}
                 max={1}
                 step={0.05}
+                aria-label="Opacity"
                 value={settings.opacity}
                 onChange={(e) =>
                   set({ opacity: clamp(toNum(e.target.value), 0, 1) })
@@ -231,6 +245,7 @@ export function HeatmapSettingsPanel({
                 min={0}
                 max={1}
                 step={0.05}
+                aria-label="Outline opacity"
                 value={settings.outlineOpacity}
                 onChange={(e) =>
                   set({

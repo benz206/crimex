@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -13,9 +13,13 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Halton Crime Map",
+  title: { default: "Halton Crime Map", template: "%s · Halton Crime Map" },
   description:
-    "Uber-like crime map for Halton Region (HRPS public ArcGIS data).",
+    "Recent police-reported incidents in Halton Region on a live map, with crime forecasts and play-money prediction markets.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#000000",
 };
 
 export default function RootLayout({
