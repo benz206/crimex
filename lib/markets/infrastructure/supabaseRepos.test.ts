@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { SupabaseMarketRepo, SupabaseWalletRepo } from "./supabaseRepos";
-import { AppError, ForbiddenError, InsufficientFundsError } from "../application/errors";
+import { AppError, ForbiddenError, InsufficientFundsError, MarketAlreadyResolvedError } from "../application/errors";
 import { RateLimitedError } from "@/lib/errors";
 import { httpErrorResponse } from "@/lib/http";
 
@@ -86,5 +86,35 @@ describe("SupabaseMarketRepo.create", () => {
     await new SupabaseMarketRepo(sb).create("u", { title: "t", marketType: "orderbook" });
     expect(call!.fn).toBe("create_market_v1");
     expect(Object.keys(call!.args).sort()).toEqual(["category", "close_time", "description", "open_time", "title"]);
+  });
+});
+
+describe("SupabaseMarketRepo resolution", () => {
+  function recordingClient() {
+    const calls: { fn: string; args: Record<string, unknown> }[] = [];
+    const sb = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        calls.push({ fn, args });
+        return { data: null, error: null };
+      },
+    } as unknown as SupabaseClient;
+    return { sb, calls };
+  }
+
+  test("resolves order-book markets through the admin RPC", async () => {
+    const { sb, calls } = recordingClient();
+    await new SupabaseMarketRepo(sb).resolve("m1", "YES", "admin");
+    expect(calls).toEqual([{ fn: "resolve_market_admin_v1", args: { p_market_id: "m1", p_outcome: "YES" } }]);
+  });
+
+  test("resolves parimutuel markets through the admin RPC", async () => {
+    const { sb, calls } = recordingClient();
+    await new SupabaseMarketRepo(sb).resolveParimutuel("m1", "NO", "admin");
+    expect(calls).toEqual([{ fn: "resolve_parimutuel_admin_v1", args: { p_market_id: "m1", p_outcome: "NO" } }]);
+  });
+
+  test("maps a second resolution to MarketAlreadyResolvedError", async () => {
+    const repo = new SupabaseMarketRepo(clientReturningRpcError({ message: "market_already_resolved", code: "P0001" }));
+    await expect(repo.resolve("m1", "YES", "admin")).rejects.toBeInstanceOf(MarketAlreadyResolvedError);
   });
 });
